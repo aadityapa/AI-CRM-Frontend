@@ -29,11 +29,17 @@ export type BenchRow = {
   group?: import("./BenchGroups").PersonGroup | null;
   /** Server hint for an ungrouped person: "management" | "internal". */
   suggested_group?: string | null;
+  /** 28 Nov 2026 — projects the person recorded in My history (they count against the bench). */
+  own_projects_count?: number;
+  own_current?: { entry_id: number; project: string; customer: string | null; since: string | null; until: string | null }[];
+  own_last_project?: { entry_id: number; project: string; customer: string | null; ended: string | null } | null;
 };
 export type TimelineItem = {
-  kind: "project" | "bench"; start: string | null; end: string | null; days: number | null;
+  kind: "project" | "bench" | "own_project"; start: string | null; end: string | null; days: number | null;
   project_id?: number; project?: string; customer?: string | null; role?: string | null;
   release_date?: string | null; billing_rate?: number; billing_unit?: string; live?: boolean;
+  /** own_project only */
+  entry_id?: number; location?: string | null; skills?: string[]; recorded_by?: string | null; before_karnex?: boolean;
 };
 export type Task = {
   id: number; employee_id: number; title: string; details: string | null; priority: "High" | "Medium" | "Low";
@@ -75,6 +81,31 @@ export function daysText(n: number | null | undefined): string {
   return m < 12 ? `${m} month${m === 1 ? "" : "s"}` : `${(n / 365).toFixed(1)} years`;
 }
 
+/** Where the person stands today, in words (28 Nov 2026): a Karnex project, a
+ * project they recorded themselves in My history, or the bench since the last
+ * project ended (the server counts both kinds of project). PURE. */
+export type Standing = { kind: "karnex" | "own" | "bench" | "unknown"; label: string; value: string; sub: string };
+export function standingOf(r: Pick<BenchRow, "status" | "current" | "bench_days" | "bench_since" | "last_project">
+  & Partial<Pick<BenchRow, "own_current" | "own_last_project">>): Standing {
+  if (r.status === "Deployed" && r.current?.length) {
+    const c = r.current[0];
+    return { kind: "karnex", label: "On a project", value: c.project, sub: [c.customer, c.since ? `since ${fmtDateShort(c.since)}` : ""].filter(Boolean).join(" · ") };
+  }
+  const own = r.own_current?.[0];
+  if (own) {
+    return { kind: "own", label: "On a project", value: own.project,
+             sub: [own.customer, own.since ? `since ${fmtDateShort(own.since)}` : "", "self-recorded"].filter(Boolean).join(" · ") };
+  }
+  if (r.bench_days != null) {
+    const lastOwn = r.own_last_project;
+    const lastK = r.last_project;
+    const last = lastOwn && (!lastK || (lastOwn.ended || "") > (lastK.ended || "")) ? lastOwn.project : lastK?.project;
+    return { kind: "bench", label: "Between projects", value: daysText(r.bench_days),
+             sub: [r.bench_since ? `since ${fmtDateShort(r.bench_since)}` : "", last ? `last on ${last}` : ""].filter(Boolean).join(" · ") };
+  }
+  return { kind: "unknown", label: "Between projects", value: "—", sub: "" };
+}
+
 export function benchTone(days: number | null | undefined): string {
   if (days == null) return "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300";
   if (days > 60) return "bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-200";
@@ -94,16 +125,19 @@ export function HistoryTimeline({ items, showRates }: { items: TimelineItem[]; s
     <ol className="relative space-y-3 border-l-2 border-subtle pl-5">
       {items.map((t, i) => {
         const bench = t.kind === "bench";
+        const own = t.kind === "own_project";
         return (
           <li key={i} className="relative">
             <span className={`absolute -left-[29px] top-1 flex h-6 w-6 items-center justify-center rounded-full ring-4 ring-surface-1 ${
-              bench ? "bg-amber-500" : t.live ? "bg-emerald-500" : "bg-brand-500"} text-white`}>
+              bench ? "bg-amber-500" : own ? "bg-teal-500" : t.live ? "bg-emerald-500" : "bg-brand-500"} text-white`}>
               {bench ? <Coffee size={12} /> : <Briefcase size={12} />}
             </span>
-            <div className={`rounded-control border p-3 ${bench ? "border-amber-200 bg-amber-50/60 dark:border-amber-800 dark:bg-amber-900/20" : "border-subtle bg-surface-1"}`}>
+            <div className={`rounded-control border p-3 ${bench ? "border-amber-200 bg-amber-50/60 dark:border-amber-800 dark:bg-amber-900/20" : own ? "border-teal-200 bg-teal-50/50 dark:border-teal-800 dark:bg-teal-900/15" : "border-subtle bg-surface-1"}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-bold text-primary">{bench ? "On the bench" : t.project}</span>
                 {!bench && t.customer && <span className="text-xs text-secondary">· {t.customer}</span>}
+                {own && <span className={`${chip} bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-200`} title={t.recorded_by ? `Recorded by ${t.recorded_by} in My history` : "Recorded in My history"}>Self-recorded</span>}
+                {own && t.before_karnex && <span className={`${chip} bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300`}>Before Karnex</span>}
                 {t.live && <span className={`${chip} bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200`}>Current</span>}
                 {bench && t.end == null && <span className={`${chip} bg-amber-200 text-amber-900 dark:bg-amber-800 dark:text-amber-100`}>Now</span>}
                 <span className="ml-auto text-xs font-semibold text-secondary">{daysText(t.days)}</span>

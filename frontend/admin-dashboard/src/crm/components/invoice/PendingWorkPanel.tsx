@@ -36,7 +36,9 @@ import { useSessionState } from "../../lib/pageState";
 import { CrmLink } from "../../routerHooks";
 
 export type PendingStage =
-  | "not_created" | "not_submitted" | "rejected" | "awaiting_approval" | "to_raise" | "returned" | "proforma";
+  | "not_created" | "not_submitted" | "rejected" | "awaiting_approval" | "to_raise" | "returned" | "proforma"
+  /** 30 Nov 2026 — SOW / PO billing: a billing-plan row due with no invoice yet. */
+  | "sow_to_raise";
 
 export type PendingRow = {
   key: string;
@@ -62,6 +64,8 @@ export type PendingRow = {
   invoice_id?: number | null;
   proforma_number?: string | null;
   po_number?: string | null;
+  po_id?: number | null;
+  plan_item_id?: number | null;
   part?: number | null;
   amount?: number | null;
   waiting_days?: number | null;
@@ -133,9 +137,12 @@ export const STAGE_LOOK: Record<PendingStage, {
   proforma: { label: "Proforma — tax invoice to issue", short: "Proforma with Finance", who: "Finance", icon: FileText,
     chip: "bg-purple-100 text-purple-800 dark:bg-purple-950/50 dark:text-purple-200", bar: "from-purple-500 to-fuchsia-500",
     dot: "bg-purple-500" },
+  sow_to_raise: { label: "Milestone — invoice to raise", short: "Milestone due", who: "Finance", icon: FilePlus2,
+    chip: "bg-teal-100 text-teal-800 dark:bg-teal-950/50 dark:text-teal-200", bar: "from-teal-500 to-emerald-600",
+    dot: "bg-teal-500" },
 };
 export const STAGE_ORDER: PendingStage[] = [
-  "not_created", "not_submitted", "rejected", "awaiting_approval", "to_raise", "returned", "proforma",
+  "not_created", "not_submitted", "rejected", "awaiting_approval", "to_raise", "returned", "proforma", "sow_to_raise",
 ];
 
 /** The three lanes — whose move it is. */
@@ -148,7 +155,7 @@ export const LANES: {
   { key: "gm", who: "GM", title: "With the GM", hint: "Approve the timesheet, raise the Proforma", icon: UserCog,
     tile: "from-sky-500 to-indigo-600", stages: ["awaiting_approval", "to_raise", "returned"] },
   { key: "finance", who: "Finance", title: "With Finance", hint: "Issue the tax invoice", icon: Landmark,
-    tile: "from-purple-500 to-fuchsia-500", stages: ["proforma"] },
+    tile: "from-purple-500 to-fuchsia-500", stages: ["proforma", "sow_to_raise"] },
 ];
 
 /** Pick a whole lane — or let go of it when it is exactly what is picked (PURE). */
@@ -170,6 +177,7 @@ export function stepOf(stage: PendingStage): { current: number; blocked: boolean
     case "to_raise": return { current: 3, blocked: false };
     case "returned": return { current: 3, blocked: true };
     case "proforma": return { current: 4, blocked: false };
+    case "sow_to_raise": return { current: 4, blocked: false };   // no timesheet: straight to the invoice
     default: return { current: 0, blocked: false };
   }
 }
@@ -279,6 +287,10 @@ export function rowAction(r: PendingRow, can?: Meta["can"]): { to: string; label
         : r.invoice_id ? { to: `invoices/${r.invoice_id}`, label: "Open Proforma" } : null;
     case "proforma":
       return r.invoice_id ? { to: `invoices/${r.invoice_id}`, label: can?.convert ? "Generate tax invoice" : "Open Proforma" } : null;
+    case "sow_to_raise":
+      // A SOW project's milestone lives on the project (30 Nov 2026); a PO plan row on the PO.
+      return r.project_id ? { to: `projects/${r.project_id}?tab=milestones`, label: "Generate invoice" }
+        : r.po_id ? { to: `pos/${r.po_id}`, label: "Raise invoice" } : null;
     default:
       return null;
   }

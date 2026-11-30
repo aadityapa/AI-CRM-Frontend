@@ -12,8 +12,9 @@ import { authFetch } from "../../api/client";
 import { qs, crmGet } from "../api";
 import { useHasRole, useMe } from "../CrmApp";
 import { crmTabVisibleFromMe, useSubTabs } from "../useAccess";
-import { CustomerLedgerTab, FinanceReportsPage } from "./FinanceReports";
+import { FinanceReportsPage } from "./FinanceReports";
 import { RevenueReport } from "./reports/RevenueReport";
+import { CustomerLedgerReport } from "./reports/CustomerLedgerReport";
 import { RecruiterProductivity } from "./reports/RecruiterProductivity";
 import { DataTable } from "../components/DataTable";
 import type { Column } from "../components/DataTable";
@@ -45,11 +46,11 @@ const FINANCIAL_TAB = { key: "financial", label: "Financial Reports" };
    paste into a mail. Sales · Sales Manager · Sales Head · Finance by role. */
 const INVOICE_SUMMARY_TAB = { key: "invoice_summary", label: "Invoice Summary" };
 
-/* Customer Ledger (20 Nov 2026) — one customer's statement by financial year,
-   month or custom dates. Finance + Admin / CEO by role. 25 Nov 2026: no longer
-   its own card — it is the second view inside Revenue ("Revenue / Customer
-   Ledger"); an old `?tab=customer_ledger` link opens Revenue on the ledger. */
-type RevenueView = "revenue" | "ledger";
+/* Customer Ledger (20 Nov 2026; its own card again 27 Nov 2026 — user ask) —
+   one line per issued tax invoice by invoice date: Invoice Date · No. · Basic ·
+   GST · Grand Total · Received · TDS · Balance, with a CA's filters, group
+   totals, CSV / Excel. Finance + Admin / CEO by role. */
+const LEDGER_TAB = { key: "customer_ledger", label: "Customer Ledger" };
 
 /** Presentation for the report picker (icon · one line · accent). Keys match
  *  the tab keys above; purely visual. */
@@ -58,8 +59,9 @@ const TAB_LOOK: Record<string, { icon: LucideIcon; blurb: string; tone: string }
   profiles: { icon: UserSearch, blurb: "Candidates in the pipeline with CTC and hike.", tone: "from-violet-500 to-fuchsia-600" },
   productivity: { icon: TrendingUp, blurb: "Each recruiter's sourcing, pipeline and outcomes in a window.", tone: "from-emerald-500 to-teal-600" },
   financial: { icon: Landmark, blurb: "POs, invoices, payments and TDS in one place.", tone: "from-amber-500 to-orange-600" },
-  revenue: { icon: IndianRupee, blurb: "Billed, collected, the invoice tracker and each customer's ledger.", tone: "from-rose-500 to-pink-600" },
+  revenue: { icon: IndianRupee, blurb: "Billed, collected and the invoice tracker, by period.", tone: "from-rose-500 to-pink-600" },
   invoice_summary: { icon: ReceiptText, blurb: "This month's invoices per customer — copy and send.", tone: "from-teal-500 to-cyan-600" },
+  customer_ledger: { icon: BookOpen, blurb: "Every invoice by date — basic, GST, received, TDS, balance — with a CA's filters.", tone: "from-indigo-500 to-blue-600" },
 };
 
 /** Tabs that host their own component (no shared DataTable / CSV export). */
@@ -195,28 +197,16 @@ export function CrmReportsPage() {
   // while Financial Reports is open to them (the server gate reads both ticks).
   const ledgerRoleOk = useHasRole("Finance");
   const showLedger = ledgerRoleOk && (sub.allowed("customer_ledger", true) || showFinancial);
-  // One "Revenue / Customer Ledger" card holds both views (25 Nov 2026).
-  const revenueCard = showRevenue || showLedger
-    ? { key: "revenue", label: showRevenue && showLedger ? "Revenue / Customer Ledger" : showRevenue ? "Revenue" : "Customer Ledger" }
-    : null;
   const tabs = [
     ...TABS.filter((t) => sub.allowed(t.key)),
     ...(showFinancial ? [FINANCIAL_TAB] : []),
-    ...(revenueCard ? [revenueCard] : []),
+    ...(showRevenue ? [{ key: "revenue", label: "Revenue" }] : []),
+    ...(showLedger ? [LEDGER_TAB] : []),
     ...(showInvoiceSummary ? [INVOICE_SUMMARY_TAB] : []),
   ];
-  // An old `?tab=customer_ledger` link lands on the Revenue card's ledger view.
-  const wantedTab: TabKey = requestedTab === "customer_ledger" ? "revenue" : requestedTab;
   // A deep link to a tab this user cannot see falls back to the first visible tab.
-  const tab: TabKey = tabs.some((t) => t.key === wantedTab)
-    ? wantedTab : ((tabs[0]?.key as TabKey) || "opportunities");
-  const [revView, setRevView] = usePageTab<RevenueView>("sub", "revenue", ["revenue", "ledger"]);
-  const revenueView: RevenueView = !showRevenue ? "ledger" : !showLedger ? "revenue"
-    : requestedTab === "customer_ledger" ? "ledger" : revView;
-  const pickRevenueView = (v: RevenueView) => {
-    if (requestedTab === "customer_ledger") setTab("revenue", { replace: true });
-    setRevView(v);
-  };
+  const tab: TabKey = tabs.some((t) => t.key === requestedTab)
+    ? requestedTab : ((tabs[0]?.key as TabKey) || "opportunities");
   const noReports = tabs.length === 0;
 
   // Per-tab filters (+ customer and a date window shared by both tables, 7 Oct 2026)
@@ -453,29 +443,9 @@ export function CrmReportsPage() {
       ) : tab === "invoice_summary" ? (
         showInvoiceSummary && <InvoiceSummaryReport />
       ) : tab === "revenue" ? (
-        <div className="space-y-4">
-          {showRevenue && showLedger && (
-            <div className="inline-flex items-center gap-1 rounded-control border border-subtle bg-surface-1 p-1 shadow-raised" role="tablist" aria-label="Revenue view">
-              {([
-                { key: "revenue", label: "Revenue", icon: IndianRupee },
-                { key: "ledger", label: "Customer Ledger", icon: BookOpen },
-              ] as const).map((o) => {
-                const on = revenueView === o.key;
-                const Icon = o.icon;
-                return (
-                  <button key={o.key} type="button" role="tab" aria-selected={on} onClick={() => pickRevenueView(o.key)}
-                          className={`inline-flex h-9 items-center gap-2 rounded-control px-4 text-sm font-semibold transition-all duration-micro ${
-                            on ? "bg-gradient-to-r from-rose-500 to-pink-600 text-white shadow-raised" : "text-secondary hover:bg-surface-2 hover:text-primary"}`}>
-                    <Icon size={15} aria-hidden /> {o.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          {revenueView === "ledger"
-            ? <CustomerLedgerTab />
-            : <RevenueReport canSetTargets={canSetTargets} />}
-        </div>
+        <RevenueReport canSetTargets={canSetTargets} />
+      ) : tab === "customer_ledger" ? (
+        showLedger && <CustomerLedgerReport />
       ) : tab === "productivity" ? (
         <RecruiterProductivity />
       ) : tab === "financial" ? (

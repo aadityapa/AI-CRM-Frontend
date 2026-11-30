@@ -43,11 +43,13 @@ import {
 import { RecordPaymentDialog } from "../components/invoice/RecordPaymentDialog";
 import { BulkSettleDialog, SettleInFullDialog } from "../components/invoice/SettleInFull";
 import { AmountCorrectionNote, CorrectAmountsDialog, UndoAmountsDialog } from "../components/invoice/CorrectAmounts";
-import { TdsChip, TdsDeductionModal, TdsDetailModal, tdsStatusLabel, type TdsInfo } from "../components/invoice/TdsDeduction";
+import { TdsChip, TdsDeductionModal, TdsDetailModal, tdsBasisText, tdsStatusLabel, type TdsInfo } from "../components/invoice/TdsDeduction";
 import { useChangeEffect, usePageTab, useSessionState } from "../lib/pageState";
 import { WorkMonth } from "../components/WorkMonth";
 import { EInvoiceRegister } from "../components/invoice/EInvoiceRegister";
 import { PendingWorkPanel } from "../components/invoice/PendingWorkPanel";
+import { ManualInvoiceDialog } from "../components/invoice/ManualInvoiceDialog";
+import { BillingPlanCard } from "../components/invoice/BillingPlanCard";
 import {
   ALL_INVOICES_TAB_KEY, EINVOICE_TAB_KEY, PENDING_TAB_KEY, INVOICE_STAGE_FILTERS, INVOICE_STAGE_TABS, OPEN_STAGES,
   allInvoicesCount, invoiceTabParams, stageWords, tabsWithMatches, toggleStage,
@@ -1560,6 +1562,7 @@ export function PODetailPage() {
   /* Both hooks must run unconditionally (rules-of-hooks) — combine after. */
   const canWriteRole = useHasRole("Finance");
   const canWrite = useCanAct("pos", "edit", canWriteRole);
+  const canRaiseInvoice = useCanAct("invoices", "edit", canWriteRole);
   const [po, setPo] = useState<any | null>(null);
   const [invoices, setInvoices] = useState<any[]>([]);
   const [error, setError] = useState("");
@@ -1785,6 +1788,16 @@ export function PODetailPage() {
       >
         <DataTable columns={allocCols} rows={po.allocations || []} emptyMessage="No project allocations yet" />
       </Card>
+
+      {/* 30 Nov 2026 — SOW / fixed-price billing straight against the PO. */}
+      <BillingPlanCard
+        poId={po.id}
+        customerName={customerName || customers[po.customer_id]}
+        canEdit={canWrite && po.status !== "Cancelled"}
+        canRaise={canRaiseInvoice && po.status === "Active"}
+        notify={showToast}
+        onChanged={load}
+      />
 
       <Card title="Linked Invoices">
         <DataTable
@@ -2662,235 +2675,14 @@ export function InvoicesPage({ embedded = false }: { embedded?: boolean } = {}) 
           onDone={(msg) => { setMapIds(null); setMapSel(new Map()); showToast(msg); load(); }} />
       )}
       {showNew && (
-        <InvoiceFormModal
+        <ManualInvoiceDialog
+          mode="new"
           onClose={() => setShowNew(false)}
-          onSaved={(inv) => { setShowNew(false); showToast("Invoice created"); crmNavigate(`invoices/${inv.id}`); }}
-          onError={(m) => showToast(m, "err")}
+          onSaved={(msg, inv) => { setShowNew(false); showToast(msg); crmNavigate(`invoices/${inv.id}`); }}
         />
       )}
       {toast}
     </div>
-  );
-}
-
-/* ------------------------------------------------- New Invoice modal */
-
-function InvoiceFormModal({
-  onClose,
-  onSaved,
-  onError,
-}: {
-  onClose: () => void;
-  onSaved: (inv: any) => void;
-  onError: (msg: string) => void;
-}) {
-  const [projects, setProjects] = useState<any[]>([]);
-  const [pos, setPos] = useState<any[]>([]);
-  const [projectId, setProjectId] = useState("");
-  const [poId, setPoId] = useState("");
-  const [invoiceDate, setInvoiceDate] = useState(today());
-  const [dueDate, setDueDate] = useState("");
-  const [subTotal, setSubTotal] = useState("");
-  const [taxAmount, setTaxAmount] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const [stepIndex, setStepIndex] = useState(0);
-  const [maxReached, setMaxReached] = useState(0);
-  const [stepDir, setStepDir] = useState<1 | -1>(1);
-  const bodyRef = React.useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    crmGet<any[]>("/api/projects?limit=100").then((r) => setProjects(r.data || [])).catch(() => {});
-    crmGet<any[]>("/api/purchase-orders?status=Active&limit=100").then((r) => setPos(r.data || [])).catch(() => {});
-  }, []);
-
-  const selectedPo = useMemo(() => pos.find((p) => String(p.id) === poId), [pos, poId]);
-  const subN = num(subTotal) ?? 0;
-  const taxOverride = taxAmount.trim() === "" ? undefined : num(taxAmount);
-  const previewTax =
-    taxOverride !== undefined
-      ? taxOverride
-      : selectedPo?.tax_slab != null
-        ? Math.round(subN * Number(selectedPo.tax_slab)) / 100
-        : 0;
-  const previewGrand = Math.round((subN + previewTax) * 100) / 100;
-
-  const submit = async () => {
-    if (!projectId) { setErr("Project is required"); return; }
-    if (!invoiceDate) { setErr("Invoice date is required"); return; }
-    const sub = num(subTotal);
-    if (sub === undefined || sub <= 0) { setErr("Sub-total must be a positive number"); return; }
-    setErr("");
-    setBusy(true);
-    try {
-      const payload: any = {
-        project_id: Number(projectId),
-        invoice_date: invoiceDate,
-        sub_total: sub,
-      };
-      if (poId) payload.po_id = Number(poId);
-      if (dueDate) payload.due_date = dueDate;
-      if (taxOverride !== undefined) payload.tax_amount = taxOverride;
-      const res = await crmPost("/api/invoices", payload);
-      onSaved(res.data);
-    } catch (e: any) {
-      const msg = e?.message || "Failed to create invoice";
-      setErr(msg);          // inline — e.g. "invoice exceeds the PO balance"
-      onError(msg);
-      setBusy(false);
-    }
-  };
-
-  const invSteps = [
-    { key: "details", title: "Invoice Details", subtitle: "Link the project and PO, and set the dates.", icon: <FileText size={20} aria-hidden /> },
-    { key: "amounts", title: "Amounts & Review", subtitle: "Enter the sub-total and tax, then review the grand total.", icon: <IndianRupee size={20} aria-hidden /> },
-  ];
-  const totalSteps = invSteps.length;
-  const isFirstStep = stepIndex <= 0;
-  const isLastStep = stepIndex >= totalSteps - 1;
-  const stepPct = Math.round(((stepIndex + 1) / totalSteps) * 100);
-  const subValid = num(subTotal);
-
-  const stepStatus = (key: string): WizardStep["status"] => {
-    if (key === "details") return projectId && invoiceDate ? "complete" : (projectId || invoiceDate) ? "partial" : "empty";
-    return subValid !== undefined && subValid > 0 ? "complete" : subTotal !== "" ? "error" : "empty";
-  };
-  const wizardSteps: WizardStep[] = invSteps.map((s) => ({
-    key: s.key, title: s.title, sublabel: s.subtitle, status: stepStatus(s.key),
-  }));
-
-  const validateStep = (idx: number): boolean => {
-    if (idx === 0) {
-      if (!projectId) { setErr("Project is required"); return false; }
-      if (!invoiceDate) { setErr("Invoice date is required"); return false; }
-    }
-    return true;
-  };
-  const goToStep = (i: number) => {
-    if (i < 0 || i >= totalSteps || i > maxReached) return;
-    setStepDir(i >= stepIndex ? 1 : -1);
-    setStepIndex(i);
-  };
-  const goPrev = () => { if (isFirstStep) return; setStepDir(-1); setStepIndex((i) => Math.max(0, i - 1)); };
-  const goNext = () => {
-    if (!validateStep(stepIndex)) return;
-    setErr("");
-    if (isLastStep) return;
-    const n = stepIndex + 1;
-    setStepDir(1); setStepIndex(n); setMaxReached((m) => Math.max(m, n));
-  };
-
-  useEffect(() => {
-    const t = window.setTimeout(() => {
-      const el = bodyRef.current?.querySelector<HTMLElement>(
-        "input:not([disabled]), select:not([disabled]), textarea:not([disabled])",
-      );
-      el?.focus?.();
-    }, 220);
-    return () => window.clearTimeout(t);
-  }, [stepIndex]);
-
-  const gridCls = "grid grid-cols-1 gap-x-8 gap-y-6 sm:grid-cols-2";
-
-  const renderStep = (key: string) => {
-    if (key === "details") {
-      return (
-        <div className={gridCls}>
-          <WizardField label="Project" required icon="building" filled={!!projectId}>
-            <select className={inputCls} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-              <option value="">Select project…</option>
-              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          </WizardField>
-          <WizardField label="Purchase order (active)" icon="hash" filled={!!poId}>
-            <select className={inputCls} value={poId} onChange={(e) => setPoId(e.target.value)}>
-              <option value="">— No PO —</option>
-              {pos.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.po_number} (balance {inr(p.balance_value)})
-                </option>
-              ))}
-            </select>
-          </WizardField>
-          <WizardField label="Invoice date" required icon="calendar" filled={!!invoiceDate}>
-            <input type="date" className={inputCls} value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} />
-          </WizardField>
-          <WizardField label="Due date" icon="calendar" filled={!!dueDate}>
-            <input type="date" className={inputCls} value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
-          </WizardField>
-        </div>
-      );
-    }
-    // amounts & review
-    return (
-      <div className="space-y-6">
-        <div className={gridCls}>
-          <WizardField label="Sub-total (₹)" required icon="hash" filled={subValid !== undefined && subValid > 0}>
-            <input type="number" min={0} step="0.01" className={inputCls} value={subTotal} onChange={(e) => setSubTotal(e.target.value)} />
-          </WizardField>
-          <WizardField
-            label="Tax amount (₹) — override"
-            icon="hash"
-            filled={taxAmount !== ""}
-            info={
-              <span className="mt-1 block text-xs text-muted">
-                Computed from the PO tax slab when left blank{selectedPo?.tax_slab != null ? ` (${selectedPo.tax_slab}%)` : ""}.
-              </span>
-            }
-          >
-            <input type="number" min={0} step="0.01" className={inputCls} value={taxAmount} onChange={(e) => setTaxAmount(e.target.value)} placeholder="Leave blank to auto-compute" />
-          </WizardField>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-subtle bg-surface-2 px-3 py-2.5">
-          <IndianRupee size={15} className="text-muted" />
-          <span className="text-sm text-secondary">
-            Preview — Sub-total {inr(subN)} + Tax {inr(previewTax)} =
-          </span>
-          <span className="text-sm font-bold text-primary">Grand total {inr(previewGrand)}</span>
-        </div>
-      </div>
-    );
-  };
-
-  const currentStep = invSteps[stepIndex];
-  return (
-    <WizardShell
-      onClose={onClose}
-      contentRef={bodyRef}
-      steps={wizardSteps}
-      currentIndex={stepIndex}
-      maxReached={maxReached}
-      onSelectStep={goToStep}
-      ariaLabel="Invoice wizard steps"
-      topBar={
-        <WizardTopBar
-          title="New Invoice"
-          stepIndex={stepIndex}
-          totalSteps={totalSteps}
-          stepPct={stepPct}
-        />
-      }
-      footer={
-        <WizardFooter
-          stepIndex={stepIndex}
-          totalSteps={totalSteps}
-          isFirstStep={isFirstStep}
-          isLastStep={isLastStep}
-          busy={busy}
-          onPrev={goPrev}
-          onNext={goNext}
-          onSubmit={() => void submit()}
-          submitLabel="Create Invoice"
-          submitBusyLabel="Creating…"
-        />
-      }
-    >
-      <WizardStepCard stepKey={currentStep.key} stepDir={stepDir} width="wide">
-        <SectionHeaderBanner title={currentStep.title} description={currentStep.subtitle} icon={currentStep.icon} />
-        {err && <div className="mb-4 text-sm text-danger" role="alert">{err}</div>}
-        {renderStep(currentStep.key)}
-      </WizardStepCard>
-    </WizardShell>
   );
 }
 
@@ -3738,7 +3530,7 @@ export function InvoiceDetailPage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-5">
             <InfoItem label="TDS" numeric>
               {inr(tds.tds_amount)}
-              {tds.tds_rate != null && <span className="block text-xs font-normal text-muted">{tds.tds_rate}% on {tds.tds_base === "total" ? "invoice total" : "value before GST"}</span>}
+              {(tds.tds_rate != null || tds.tds_base === "received") && <span className="block text-xs font-normal text-muted">{tdsBasisText(tds)}</span>}
             </InfoItem>
             <InfoItem label="Section">{tds.section || "—"}</InfoItem>
             <InfoItem label="Received (Form 16A)" numeric>{inr(tds.tds_paid)}</InfoItem>

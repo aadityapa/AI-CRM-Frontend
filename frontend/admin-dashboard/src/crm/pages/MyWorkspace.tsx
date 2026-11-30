@@ -13,8 +13,8 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Briefcase, CalendarCheck2, CheckCircle2, ClipboardList, Clock, FileText, GraduationCap, History, LayoutDashboard,
-  NotebookPen, PlayCircle, RefreshCw, Save, Send, Sparkles,
+  Briefcase, CalendarCheck2, CheckCircle2, ClipboardList, Clock, FileText, GraduationCap, History,
+  LayoutDashboard, NotebookPen, PlayCircle, RefreshCw, Save, Send, Sparkles,
 } from "lucide-react";
 import { crmGet, crmPut } from "../api";
 import { HERO_BTN, PageHeader } from "../components/PageHeader";
@@ -23,26 +23,28 @@ import { ResumeEditor } from "../components/resume/ResumeEditor";
 import {
   EmployeeHome, MyApplications, MyInterviewReports, MyTraining, OpenPositions,
 } from "../components/workspace/EmployeePortal";
+import { ReferFriend } from "../components/workspace/EmployeeHistory";
+import { MyHistory } from "../components/workspace/CareerJourney";
 import {
-  ActivityList, BenchCard as Card, HistoryTimeline, TaskCard, chip, daysText, missingDays,
+  ActivityList, BenchCard as Card, TaskCard, chip, daysText, missingDays, standingOf,
   type Activity, type Person, type Task,
 } from "../components/bench/BenchParts";
 import { usePageTab } from "../lib/pageState";
 import { useSubTabs } from "../useAccess";
 import { fmtDateShort } from "../../lib/datetime";
 
-type Sec = "home" | "opportunities" | "applications" | "interviews" | "training" | "today" | "tasks" | "resume" | "history";
-const ALL_SECS: Sec[] = ["home", "opportunities", "applications", "interviews", "training", "today", "tasks", "resume", "history"];
+type Sec = "home" | "opportunities" | "applications" | "interviews" | "training" | "today" | "tasks" | "resume" | "history" | "referrals";
+const ALL_SECS: Sec[] = ["home", "opportunities", "applications", "interviews", "training", "today", "tasks", "resume", "history", "referrals"];
 type Data = Person & { resume: { percent: number; missing: string[]; saved: boolean; updated_at: string | null } };
 type Meta = { linked: boolean; message?: string; today: string; back_days: number; earliest: string };
 
 const HOUR_PICKS = [2, 4, 6, 8, 9];
 
-export function MyWorkspacePage() {
+export function MyWorkspacePage({ initialTab }: { initialTab?: Sec } = {}) {
   // Each section is a sub-tab a role can switch off in Access Control (25 Nov 2026).
   const wsSub = useSubTabs("my-workspace");
   const allowedSecs = ALL_SECS.filter((k) => wsSub.allowed(k));
-  const [sec, setSec] = usePageTab<Sec>("tab", allowedSecs[0] || "home", allowedSecs.length ? allowedSecs : ["home"]);
+  const [sec, setSec] = usePageTab<Sec>("tab", initialTab || allowedSecs[0] || "home", allowedSecs.length ? allowedSecs : ["home"]);
   const [data, setData] = useState<Data | null>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [error, setError] = useState("");
@@ -72,6 +74,7 @@ export function MyWorkspacePage() {
   }
   const open = data.tasks.filter((t) => t.status === "Open" || t.status === "In_Progress");
   const todayEntry = data.activity.find((a) => a.date === meta.today) || null;
+  const standing = standingOf(data);
   type Section = { key: Sec; label: string; icon: typeof NotebookPen; badge?: number };
   const SECTIONS: Section[] = ([
     { key: "home", label: "Home", icon: LayoutDashboard },
@@ -83,21 +86,23 @@ export function MyWorkspacePage() {
     { key: "tasks", label: "My tasks", icon: ClipboardList, badge: open.length },
     { key: "resume", label: "My resume", icon: FileText },
     { key: "history", label: "My history", icon: History },
+    // "Refer a friend" is its own sidebar page (27 Nov 2026) — reachable here only by
+    // a direct `?tab=referrals` link, never as a strip button.
   ] as Section[]).filter((t) => allowedSecs.includes(t.key));
 
   return (
     <div className="space-y-4">
       {toastEl}
       <PageHeader icon={NotebookPen} accent="brand" eyebrow="My Workspace" title={`Hello, ${data.name.split(" ")[0]}`}
-        subtitle={data.status === "Bench"
+        subtitle={standing.kind === "bench" || standing.kind === "unknown"
           ? "You are between projects — log what you do each day and keep your resume ready."
-          : `You are on ${data.current.map((c) => c.project).join(", ")}. Keep your resume up to date.`}
+          : `You are on ${standing.value}. Keep your log and resume up to date.`}
         stats={[
           { label: "Today", value: todayEntry ? "Logged" : "Not logged yet" },
           { label: "Open tasks", value: open.length },
           { label: "Resume", value: `${data.resume.percent}%` },
-          data.status === "Bench" ? { label: "On the bench", value: daysText(data.bench_days) }
-            : { label: "Project", value: data.current[0]?.project || "—" },
+          standing.kind === "bench" ? { label: "Between projects", value: standing.value, title: standing.sub }
+            : { label: standing.kind === "own" ? "Project (your record)" : "Project", value: standing.value },
         ]}
         actions={<button type="button" className={HERO_BTN} onClick={() => void load()}><RefreshCw size={14} /> Refresh</button>}>
         <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Sections">
@@ -119,11 +124,21 @@ export function MyWorkspacePage() {
       {sec === "today" && <TodaySection data={data} meta={meta} toast={toast} reload={load} />}
       {sec === "tasks" && <TasksSection tasks={data.tasks} toast={toast} reload={load} />}
       {sec === "resume" && <ResumeEditor base="/api/my-workspace/resume" canEdit toast={toast} title="My resume" onSaved={() => void load()} />}
-      {sec === "history" && (
-        <Card title="My projects and bench periods" icon={History}>
-          <HistoryTimeline items={data.timeline} />
-        </Card>
-      )}
+      {sec === "history" && <MyHistory toast={toast} person={data} onChanged={() => void load()} />}
+      {sec === "referrals" && <ReferFriend toast={toast} />}
+    </div>
+  );
+}
+
+/** The sidebar's "Refer a friend" page (27 Nov 2026, user ask: its own page — no
+ * workspace section strip above it; the referrals also show on the person's
+ * Employees record for staff). */
+export function ReferFriendPage() {
+  const [toastEl, toast] = useToast();
+  return (
+    <div className="space-y-4">
+      {toastEl}
+      <ReferFriend toast={toast} />
     </div>
   );
 }

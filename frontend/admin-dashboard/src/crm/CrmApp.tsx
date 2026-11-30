@@ -16,7 +16,7 @@ import { PageErrorBoundary } from "../components/PageErrorBoundary";
 import { crmGet, crmPost, CrmApiError } from "./api";
 import { CrmLink, CrmRouter, crmNavigate, isPushNavigation, readCrmPath } from "./routerHooks";
 import { CRM_ROUTES } from "./routes";
-import { CRM_NAV, type CrmNavItem } from "./nav";
+import { CRM_NAV, EMPLOYEE_INTERVIEWER_ONLY, EMPLOYEE_NAV, type CrmNavItem } from "./nav";
 import { ErrorBox, Spinner } from "./components/ui";
 import { MOTION_DUR, MOTION_EASE_OUT } from "./components/motion3d";
 import { SidebarUserBlock } from "./components/SidebarUserBlock";
@@ -94,6 +94,8 @@ export type Me = {
   hiring_manager_scoped?: boolean;
   /** Holds the Hiring Manager role at all (23 Oct 2026) — scoped or not. */
   is_hiring_manager?: boolean;
+  /** An employee login that is the reporting manager of active people (27 Nov 2026) — gets My team. */
+  manages_people?: boolean;
 };
 
 const BUILT_IN_ROLES = ["CEO", "Admin", "Sales_Head", "Sales", "RMG", "TA", "HR", "Finance"];
@@ -978,7 +980,13 @@ export default function CrmApp() {
     || (NAV.find((n) => n.path === "customers")?.roles || []).some((r) => me.roles.includes(r));
   const hasCustomersAccess = crmTabVisibleFromMe(me, "customers", customersRoleOk, false);
 
-  const visible = NAV.filter((n) => {
+  // An employee-only login gets ONE fixed sidebar (27 Nov 2026) — see nav.EMPLOYEE_NAV.
+  const employeeOnly = isEmployeeOnlyLogin(me);
+  const takesInterviews = employeeOnly && crmTabVisibleFromMe(me, "my-interviews", false, false);
+  const visible = employeeOnly
+    ? EMPLOYEE_NAV.filter((n) => (takesInterviews || !EMPLOYEE_INTERVIEWER_ONLY.has(n.path))
+      && (n.path !== "my-team" || !!me.manages_people))
+    : NAV.filter((n) => {
     const roleOk = isSuperAdmin(me.roles) || n.roles.some((r) => me.roles.includes(r));
     const mandatory = n.path === "";
     if (hasCustomersAccess && HUB_COVERED.has(n.path)) return false;

@@ -1414,6 +1414,7 @@ export function UsersAdminPage() {
           isSelf={managed.id === me.id}
           emailPaused={pausedIds.has(managed.id)}
           refreshKey={auditKey}
+          toast={(m, k) => { notify(m, k); void load(); }}
           onClose={() => setManageId(null)}
           actions={{
             editRoles: () => setRolesFor(managed),

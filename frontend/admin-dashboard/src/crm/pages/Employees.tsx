@@ -15,6 +15,7 @@ import { HERO_BTN, HERO_BTN_SOLID, PageHeader } from "../components/PageHeader";
 import { crmDelete, crmGet, crmPost, crmPut, crmUpload, qs, type Meta } from "../api";
 import { fetchAllMaster } from "../lib/fetchAllMaster";
 import { useHasRole } from "../CrmApp";
+import { EmployeeCareerEntries, EmployeeReferrals } from "../components/workspace/EmployeeHistory";
 import { useCanAct, useCrmAccess, useSubTabs } from "../useAccess";
 import { CrmLink, crmNavigate, useCrmParams } from "../routerHooks";
 import { DataTable, type Column } from "../components/DataTable";
@@ -40,6 +41,7 @@ import {
 } from "../lib/employeeFields";
 import { usePageTab, useSessionState } from "../lib/pageState";
 import { JoiningDocumentsTab } from "../components/employee/JoiningDocuments";
+import { EmployeeBulkUploadModal } from "../components/employee/EmployeeBulkUpload";
 import {
   GroupChip, ManageGroupsDialog, MoveToGroupDialog, SuggestionsDialog,
   type BenchGroup, type MovePerson, type Suggestion,
@@ -968,131 +970,15 @@ export function EmployeesListPage() {
       {showSuggest && <SuggestionsDialog suggestions={suggestions} onClose={() => setShowSuggest(false)} onDone={afterMove} />}
       {showManage && <ManageGroupsDialog onClose={() => setShowManage(false)} onChanged={(m) => { showToast(m); load(); }} />}
       {showBulk && (
-        <BulkEmployeeUploadModal
+        <EmployeeBulkUploadModal
           onClose={() => setShowBulk(false)}
           onDone={() => load()}
-          onTemplate={() => downloadXlsx("/api/employees/import-template", "employee-import-template.xlsx")}
+          download={downloadXlsx}
           notify={showToast}
         />
       )}
       {toast}
     </div>
-  );
-}
-
-/* =====================================================================
- * Bulk upload (Excel) — download template, fill, upload, review results
- * =================================================================== */
-
-type BulkResult = {
-  created: { row: number; id: number; label: string }[];
-  skipped: { row: number; label: string; reason: string }[];
-  failed: { row: number; label: string; error: string }[];
-  summary: string;
-};
-
-function BulkEmployeeUploadModal({ onClose, onDone, onTemplate, notify }: {
-  onClose: () => void;
-  onDone: () => void;
-  onTemplate: () => Promise<void>;
-  notify: (msg: string, kind?: "ok" | "err") => void;
-}) {
-  const [file, setFile] = useState<File | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<BulkResult | null>(null);
-
-  const upload = async () => {
-    if (!file) return;
-    setBusy(true);
-    try {
-      const res = await crmUpload<BulkResult>("/api/employees/bulk-import", file);
-      setResult(res.data);
-      notify(res.message || res.data?.summary || "Import complete",
-             (res.data?.failed?.length ?? 0) > 0 ? "err" : "ok");
-      onDone();
-    } catch (e: any) {
-      notify(e?.message || "Import failed", "err");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Modal title="Bulk upload employees" onClose={onClose} wide>
-      {!result ? (
-        <div className="space-y-4">
-          <div className="rounded-card border border-subtle bg-surface-2 p-4 text-sm text-secondary">
-            <div className="font-semibold text-primary">How it works</div>
-            <ol className="mt-1 list-decimal space-y-1 pl-5">
-              <li>
-                <button type="button" className="font-semibold text-brand-600 hover:underline dark:text-brand-300"
-                  onClick={() => onTemplate().catch((e: any) => notify(e?.message || "Download failed", "err"))}>
-                  Download the Excel template
-                </button>{" "}
-                — every employee field, plus a Reference sheet listing valid
-                departments, designations and manager codes.
-              </li>
-              <li>Fill one row per employee. Only First Name and Email are required.</li>
-              <li>Upload the file here. Existing emails are skipped, never overwritten;
-                a bad row fails alone with the reason.</li>
-            </ol>
-          </div>
-          <input
-            type="file"
-            accept=".xlsx"
-            className="block w-full text-sm text-secondary file:mr-3 file:rounded-control file:border-0 file:bg-brand-600 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:bg-brand-700"
-            onChange={(e) => setFile(e.target.files?.[0] || null)}
-          />
-          <div className="flex justify-end gap-2">
-            <button className={btnSecondary} onClick={onClose}>Cancel</button>
-            <button className={btnPrimary} onClick={upload} disabled={!file || busy}>
-              {busy ? "Importing…" : "Upload & import"}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          <div className="text-sm font-bold text-primary">{result.summary}</div>
-          {result.created.length > 0 && (
-            <div>
-              <div className="text-xs font-bold uppercase text-success">Created ({result.created.length})</div>
-              <ul className="mt-1 space-y-0.5 text-sm text-secondary">
-                {result.created.map((r) => (
-                  <li key={r.row}>
-                    Row {r.row}:{" "}
-                    <CrmLink to={`employees/${r.id}`} className="font-semibold text-brand-600 hover:underline dark:text-brand-300">
-                      {r.label}
-                    </CrmLink>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {result.skipped.length > 0 && (
-            <div>
-              <div className="text-xs font-bold uppercase text-warning">Skipped ({result.skipped.length})</div>
-              <ul className="mt-1 space-y-0.5 text-sm text-secondary">
-                {result.skipped.map((r) => <li key={r.row}>Row {r.row}: {r.label} — {r.reason}</li>)}
-              </ul>
-            </div>
-          )}
-          {result.failed.length > 0 && (
-            <div>
-              <div className="text-xs font-bold uppercase text-danger">Failed ({result.failed.length})</div>
-              <ul className="mt-1 space-y-0.5 text-sm text-secondary">
-                {result.failed.map((r) => <li key={r.row}>Row {r.row}: {r.label} — <span className="text-danger">{r.error}</span></li>)}
-              </ul>
-            </div>
-          )}
-          <div className="flex justify-end gap-2">
-            <button className={btnSecondary} onClick={() => { setResult(null); setFile(null); }}>
-              Upload another file
-            </button>
-            <button className={btnPrimary} onClick={onClose}>Done</button>
-          </div>
-        </div>
-      )}
-    </Modal>
   );
 }
 
@@ -2698,5 +2584,12 @@ function ProjectHistoryTab({ employeeId }: { employeeId: number }) {
   ];
 
   if (error) return <ErrorBox error={error} />;
-  return <DataTable columns={columns} rows={rows} loading={loading} emptyMessage="No project history" />;
+  return (
+    <div className="space-y-4">
+      <DataTable columns={columns} rows={rows} loading={loading} emptyMessage="No project history" />
+      {/* 27 Nov 2026: the person's own entries from My Workspace — Admin / CEO correct or remove. */}
+      <EmployeeCareerEntries employeeId={employeeId} />
+      <EmployeeReferrals employeeId={employeeId} />
+    </div>
+  );
 }

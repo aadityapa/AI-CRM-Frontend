@@ -10,6 +10,10 @@ const BenchDeskPage = lazyRetry(() => import("./pages/BenchDesk").then((m) => ({
 const BenchPersonPage = lazyRetry(() => import("./pages/BenchDesk").then((m) => ({ default: m.BenchPersonPage })));
 const TrainingPlanPage = lazyRetry(() => import("./pages/Training").then((m) => ({ default: m.TrainingPlanPage })));
 const MyWorkspacePage = lazyRetry(() => import("./pages/MyWorkspace").then((m) => ({ default: m.MyWorkspacePage })));
+// Refer a friend (27 Nov 2026): the sidebar entry opens My Workspace on that section.
+const ReferFriendPage = lazyRetry(() => import("./pages/MyWorkspace").then((m) => ({ default: m.ReferFriendPage })));
+const MyTeamPage = lazyRetry(() => import("./pages/MyTeam").then((m) => ({ default: m.MyTeamPage })));
+const MyTeamPersonPage = lazyRetry(() => import("./pages/MyTeam").then((m) => ({ default: m.MyTeamPersonPage })));
 const CustomersListPage = lazyRetry(() => import("./pages/Customers").then((m) => ({ default: m.CustomersListPage })));
 const CustomerDetailPage = lazyRetry(() => import("./pages/Customers").then((m) => ({ default: m.CustomerDetailPage })));
 const OpportunitiesWorkspace = lazyRetry(() => import("./pages/OpportunitiesWorkspace").then((m) => ({ default: m.OpportunitiesWorkspace })));
@@ -99,6 +103,9 @@ export const CRM_ROUTES: CrmRoute[] = [
   { pattern: "bench/:id", element: BenchPersonPage },
   { pattern: "training/:id", element: TrainingPlanPage },
   { pattern: "my-workspace", element: MyWorkspacePage },
+  { pattern: "refer-a-friend", element: ReferFriendPage },
+  { pattern: "my-team", element: MyTeamPage },
+  { pattern: "my-team/:id", element: MyTeamPersonPage },
   // A CRM file in its own tab (10 Oct 2026) — `?file=/api/crm-files/…&name=`.
   // A bare <a target=_blank> to the file cannot send the bearer token.
   { pattern: "file-view", element: FileViewPage },

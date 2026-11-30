@@ -3,6 +3,7 @@ import type { ComponentType } from "react";
 import {
   Armchair,
   BadgeCheck,
+  HeartHandshake,
   NotebookPen,
   Percent,
   ReceiptIndianRupee,
@@ -37,6 +38,27 @@ export type CrmNavItem = {
 };
 
 /** Sidebar entries — exported for light nav-merge tests and ⌘K palette. */
+/**
+ * The sidebar of an EMPLOYEE-ONLY login (27 Nov 2026, user rule: "every employee
+ * login sees the same tabs"): fixed, never built from role grants — the Employee
+ * role grants only My Workspace, which is why one person saw two entries and
+ * another five. "Open positions" is the opportunities route (it renders the
+ * employee view for such a login); My Interviews + the calendar appear only for
+ * an Interviewer (their tab grant). PURE.
+ */
+export const EMPLOYEE_NAV: CrmNavItem[] = [
+  { path: "", label: "Dashboard", icon: LayoutDashboard, roles: [] },
+  { path: "opportunities", label: "Open positions", icon: Briefcase, roles: [] },
+  { path: "my-workspace", label: "My Workspace", icon: NotebookPen, roles: [] },
+  // Only when the login's Employees record is somebody's reporting manager
+  // (`/api/me.manages_people`, 27 Nov 2026) — CrmApp filters it.
+  { path: "my-team", label: "My team", icon: UsersRound, roles: [] },
+  { path: "refer-a-friend", label: "Refer a friend", icon: HeartHandshake, roles: [] },
+  { path: "my-interviews", label: "My Interviews", icon: ClipboardCheck, roles: [] },
+  { path: "calendar", label: "Interview Calendar", icon: CalendarClock, roles: [] },
+];
+export const EMPLOYEE_INTERVIEWER_ONLY = new Set(["my-interviews", "calendar"]);
+
 export const CRM_NAV: CrmNavItem[] = [
   { path: "", label: "Dashboard", icon: LayoutDashboard, roles: ["Admin", "Sales", "Sales_Head", "RMG", "TA", "HR", "Finance"] },
   { path: "customers", label: "Customers", icon: Building2, roles: ["Admin", "Sales", "Sales_Head", "TA"] },

@@ -10,15 +10,18 @@
  * Destructive actions sit in their own "Account" card, never next to a routine one.
  * The page owns the dialogs each action opens (they already exist there).
  */
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
-  Clock, History, KeyRound, LayoutGrid, Mail, ShieldCheck, SlidersHorizontal, Trash2, UserCheck, UserCog, UserX,
+  Clock, History, IdCard, KeyRound, LayoutGrid, Link2, Link2Off, Mail, ShieldCheck, SlidersHorizontal, Trash2,
+  UserCheck, UserCog, UserPlus, UserX,
   type LucideIcon,
 } from "lucide-react";
 
 import { fmtDateTime12 } from "../../../lib/datetime";
+import { crmDelete, crmGet, crmPost } from "../../api";
+import { CrmLink } from "../../router";
 import { DialogHero } from "../dialogKit";
-import { Modal } from "../ui";
+import { Modal, btnSecondary } from "../ui";
 import { AccessAuditLog } from "./AccessAuditLog";
 
 export type ManagedUser = {
@@ -86,7 +89,81 @@ function Action({ icon: Icon, label, hint, onClick, disabled, title, tone = "neu
   );
 }
 
-export function UserManageModal({ user, accessLabel, isSelf, emailPaused, actions, onClose, refreshKey = 0 }: {
+type EmpBrief = { id: number; name: string; employee_code: string | null; email: string; personal_email: string | null; is_active: boolean; user_id: number | null };
+type LinkInfo = { login: { email: string }; linked: EmpBrief | null; matches: EmpBrief[] };
+
+/**
+ * Which Employees record this login IS (27 Nov 2026). An employee whose login is
+ * not linked reads "Your login is not linked to an Employees record" on My
+ * Workspace; Admin fixes it here — link a matching record, or create one from the
+ * login. Server: `/api/users/{id}/employee-link`.
+ */
+function EmployeeLinkCard({ userId, onChanged }: { userId: number; onChanged: (msg: string) => void }) {
+  const [info, setInfo] = useState<LinkInfo | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    setError("");
+    try { const r = await crmGet<LinkInfo>(`/api/users/${userId}/employee-link`); setInfo(r.data); }
+    catch (e) { setError((e as Error).message); }
+  }, [userId]);
+  useEffect(() => { void load(); }, [load]);
+  const act = async (fn: () => Promise<{ message?: string }>) => {
+    setBusy(true); setError("");
+    try { const r = await fn(); onChanged(r.message || "Saved"); await load(); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Card icon={IdCard} title="Employees record" hint="The person My Workspace, My Interviews and Bench & Deployed show for this login">
+      {!info && !error && <p className="text-xs text-muted">Loading…</p>}
+      {error && <p className="mb-2 text-xs text-danger">{error}</p>}
+      {info && (
+        <div className="space-y-2">
+          {info.linked ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm dark:border-emerald-900 dark:bg-emerald-950/30">
+              <Link2 size={14} className="text-emerald-700 dark:text-emerald-300" />
+              <span className="min-w-0 flex-1 text-primary">
+                <b>{info.linked.name}</b>{info.linked.employee_code ? ` · ${info.linked.employee_code}` : ""}
+                <span className="block text-xs text-muted">{info.linked.email}{info.linked.is_active ? "" : " · inactive"}</span>
+              </span>
+              <CrmLink to={`employees/${info.linked.id}`} className="text-xs font-semibold text-brand-600 hover:underline">Open</CrmLink>
+              <button type="button" className={btnSecondary} disabled={busy} onClick={() => void act(() => crmDelete(`/api/users/${userId}/employee-link`))}>
+                <Link2Off size={13} /> Unlink
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+              Not linked — this login cannot open My Workspace until it is.
+            </div>
+          )}
+          {info.matches.length > 0 && (
+            <div className="space-y-1.5">
+              <span className="block text-xs font-semibold text-secondary">Records with this login's email</span>
+              {info.matches.map((m) => (
+                <div key={m.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-subtle px-3 py-2 text-sm">
+                  <span className="min-w-0 flex-1 text-primary"><b>{m.name}</b>{m.employee_code ? ` · ${m.employee_code}` : ""}<span className="block text-xs text-muted">{m.email}</span></span>
+                  {m.user_id && m.user_id !== userId
+                    ? <span className="text-xs text-muted">linked to another login</span>
+                    : <button type="button" className={btnSecondary} disabled={busy}
+                        onClick={() => void act(() => crmPost(`/api/users/${userId}/employee-link`, { employee_id: m.id }))}><Link2 size={13} /> Link</button>}
+                </div>
+              ))}
+            </div>
+          )}
+          {!info.linked && (
+            <Action icon={UserPlus} label="Create an Employees record from this login" tone="success"
+              hint={`Name and email from the login (${info.login.email || "no email"}) — HR fills the rest on the Employees page`}
+              disabled={busy || !info.login.email}
+              onClick={() => void act(() => crmPost(`/api/users/${userId}/employee-link`, { create: true }))} />
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+export function UserManageModal({ user, accessLabel, isSelf, emailPaused, actions, onClose, refreshKey = 0, toast }: {
   user: ManagedUser;
   /** "the permissions of Sales + GM" / "no role yet". */
   accessLabel: string;
@@ -95,6 +172,7 @@ export function UserManageModal({ user, accessLabel, isSelf, emailPaused, action
   actions: ManageActions;
   onClose: () => void;
   refreshKey?: number;
+  toast?: (m: string, k?: "ok" | "err") => void;
 }) {
   const [tab, setTab] = useState<"overview" | "history">("overview");
   const name = user.full_name || user.username;
@@ -168,6 +246,8 @@ export function UserManageModal({ user, accessLabel, isSelf, emailPaused, action
               )}
             </div>
           </Card>
+
+          <EmployeeLinkCard userId={user.id} onChanged={(m) => toast?.(m)} />
 
           <Card icon={UserX} title="Account" hint="Ends or restores access — recorded in the audit log" danger>
             <div className="grid gap-2">

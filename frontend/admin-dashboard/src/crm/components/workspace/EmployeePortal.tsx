@@ -18,13 +18,16 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   ArrowRight, Award, BookOpenCheck, Briefcase, CalendarCheck2, CheckCircle2, ChevronDown, ClipboardList,
-  FileText, GraduationCap, Lightbulb, ListChecks, Search, Send, Sparkles, Target, TrendingUp, XCircle,
+  Clock, FileText, GraduationCap, Lightbulb, ListChecks, MapPin, MonitorSmartphone, Search, Send, Sparkles,
+  Target, TrendingUp, Users, XCircle,
 } from "lucide-react";
 import { crmGet, crmPost } from "../../api";
 import { DecisionDialog, type DecisionSpec } from "../dialogKit";
 import { ErrorBox, Modal } from "../ui";
 import { ScoreIndicator } from "../ScoreIndicator";
-import { BenchCard as Card, chip } from "../bench/BenchParts";
+import { BenchCard as Card, chip, daysText } from "../bench/BenchParts";
+import { FilePreviewPane } from "../FileUpload";
+import { fileViewHref } from "../../pages/FileView";
 import { fmtDateShort } from "../../../lib/datetime";
 
 type Toast = (m: string, k?: "ok" | "err") => void;
@@ -33,7 +36,13 @@ type Toast = (m: string, k?: "ok" | "err") => void;
 
 export type FitBand = "good" | "some" | "low" | "unknown";
 export type Role = {
-  id: number; opportunity_id?: number | null; title: string; jd: string; skills: { name: string; must: boolean }[]; posted: string | null;
+  id: number; opportunity_id?: number | null; title: string; code?: string | null; jd: string;
+  skills: { name: string; must: boolean }[]; posted: string | null;
+  /** 27 Nov 2026: where / how / band — the careers page's facts (never the customer). */
+  location?: string; cities?: string[]; work_mode?: string; experience?: string;
+  experience_min?: number | null; experience_max?: number | null; openings?: number | null;
+  /** 27 Nov 2026 (user ask): the JD files RMG / the customer attached — shown when the JD is opened. */
+  jd_files?: { name: string; url: string; by: string }[];
   fit: { score: number | null; band: FitBand; matched: string[]; missing: string[] };
   applied: { label: string; state: string; applied_on: string | null } | null;
 };
@@ -82,17 +91,50 @@ export const APP_LOOK: Record<AppState, string> = {
 
 export type RoleFilter = "all" | "good" | "not_applied" | "applied";
 
-/** The roles a search + filter keep (title, JD and skills are searched). PURE. */
-export function filterRoles(roles: Role[], q: string, f: RoleFilter): Role[] {
+/** A JD that says nothing yet (an import marker, a bare title, nothing). PURE. */
+export function jdIsPlaceholder(jd: string | null | undefined, title?: string): boolean {
+  const t = String(jd || "").replace(/\s+/g, " ").trim();
+  if (!t || t.length < 40) return true;
+  if (/^imported from zoho/i.test(t)) return true;
+  return !!title && t.toLowerCase() === title.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** Every city the open roles name, with counts, biggest first. PURE. */
+export function roleCities(roles: Role[]): { city: string; n: number }[] {
+  const m = new Map<string, number>();
+  for (const r of roles) for (const c of r.cities || []) m.set(c, (m.get(c) || 0) + 1);
+  return [...m.entries()].map(([city, n]) => ({ city, n })).sort((a, b) => b.n - a.n || a.city.localeCompare(b.city));
+}
+
+/** The roles a search + filter keep (title, JD, skills and location are searched). PURE. */
+export function filterRoles(roles: Role[], q: string, f: RoleFilter, city = ""): Role[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   return roles.filter((r) => {
     if (f === "good" && r.fit.band !== "good") return false;
     if (f === "not_applied" && r.applied) return false;
     if (f === "applied" && !r.applied) return false;
+    if (city && !(r.cities || []).some((c) => c.toLowerCase() === city.toLowerCase())) return false;
     if (!words.length) return true;
-    const hay = `${r.title} ${r.jd} ${r.skills.map((s) => s.name).join(" ")}`.toLowerCase();
+    const hay = `${r.title} ${r.jd} ${r.skills.map((s) => s.name).join(" ")} ${r.location || ""} ${r.work_mode || ""}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });
+}
+
+/** Location · mode · band · openings chips for a role. */
+export function RoleFacts({ role, light }: { role: Role; light?: boolean }) {
+  const base = light ? "rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#fff]"
+    : `${chip} bg-surface-2 text-secondary`;
+  const facts: { icon: LucideIcon; text: string; title: string }[] = [];
+  if (role.location) facts.push({ icon: MapPin, text: role.location, title: "Location" });
+  if (role.work_mode) facts.push({ icon: MonitorSmartphone, text: role.work_mode, title: "Work mode" });
+  if (role.experience) facts.push({ icon: Clock, text: role.experience, title: "Experience" });
+  if (role.openings) facts.push({ icon: Users, text: `${role.openings} opening${role.openings > 1 ? "s" : ""}`, title: "Openings" });
+  if (!facts.length) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {facts.map((f) => <span key={f.title} title={f.title} className={`inline-flex items-center gap-1 ${base}`}><f.icon size={11} />{f.text}</span>)}
+    </div>
+  );
 }
 
 /** The interview status in words. PURE. */
@@ -147,7 +189,8 @@ function HomeTile({ icon: Icon, label, value, sub, tone, onClick }: {
 
 export function EmployeeHome({ person, go }: {
   person: { status: "Bench" | "Deployed"; current: { project: string; since: string | null; release_date: string | null; role: string | null }[];
-            bench_days: number | null; skills: string[]; designation: string | null; experience_years: number | null };
+            bench_days: number | null; skills: string[]; designation: string | null; experience_years: number | null;
+            own_current?: { project: string }[] };
   go: (sec: string) => void;
 }) {
   const { data, error, load } = useLoad<Home>("/api/my-workspace/home");
@@ -177,10 +220,15 @@ export function EmployeeHome({ person, go }: {
           sub={data.interviews_upcoming ? `${data.interviews_upcoming} invite waiting` : "completed"} tone="from-fuchsia-500 to-pink-600" onClick={() => go("interviews")} />
         <HomeTile icon={Award} label="Best AI score" value={pct(data.best_score)} sub="across your interviews"
           tone="from-emerald-500 to-green-700" onClick={() => go("interviews")} />
-        <HomeTile icon={Briefcase} label={person.status === "Bench" ? "Between projects" : "Current project"}
-          value={person.status === "Bench" ? `${person.bench_days ?? 0} days` : (person.current[0]?.project || "—")}
-          sub={person.status === "Bench" ? "Apply to an open position" : person.current[0]?.release_date ? `Planned until ${fmtDateShort(person.current[0].release_date)}` : (person.current[0]?.role || "")}
-          tone="from-slate-500 to-slate-700" onClick={() => go("history")} />
+        {person.status === "Bench" && person.own_current?.length ? (
+          <HomeTile icon={Briefcase} label="Current project" value={person.own_current[0].project}
+            sub="from your history" tone="from-slate-500 to-slate-700" onClick={() => go("history")} />
+        ) : (
+          <HomeTile icon={Briefcase} label={person.status === "Bench" ? "Between projects" : "Current project"}
+            value={person.status === "Bench" ? daysText(person.bench_days) : (person.current[0]?.project || "—")}
+            sub={person.status === "Bench" ? "Apply to an open position" : person.current[0]?.release_date ? `Planned until ${fmtDateShort(person.current[0].release_date)}` : (person.current[0]?.role || "")}
+            tone="from-slate-500 to-slate-700" onClick={() => go("history")} />
+        )}
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -279,9 +327,45 @@ export function findFocusRole(roles: Role[], focus?: { requirementId?: number; o
     || (focus.opportunityId != null && r.opportunity_id === focus.opportunityId)) || null;
 }
 
-function JdBody({ text }: { text: string }) {
-  const blocks = jdBlocks(text);
-  if (!blocks.length) return <p className="text-sm text-muted">The job description is being written — ask TA for details.</p>;
+/** The JD files RMG / the customer attached, read inline (27 Nov 2026, user ask:
+ * "when they click Read the job description show the JD file added by RMG or
+ * the customer"). The first file opens by itself; the rest are tabs. */
+function JdFiles({ files }: { files: NonNullable<Role["jd_files"]> }) {
+  const [open, setOpen] = useState(0);
+  const f = files[open] || files[0];
+  if (!f) return null;
+  return (
+    <div className="space-y-2">
+      {files.length > 1 && (
+        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="JD files">
+          {files.map((x, i) => (
+            <button key={`${x.url}-${i}`} type="button" role="tab" aria-selected={i === open} onClick={() => setOpen(i)}
+              className={`${chip} ${i === open ? "bg-brand-600 text-white" : "bg-surface-2 text-secondary hover:bg-surface-1"}`}>
+              <FileText size={11} /> {x.name} · {x.by}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="rounded-card border border-subtle bg-surface-2 p-2">
+        <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-muted">
+          <span className="truncate"><FileText size={11} className="mr-1 inline" />{f.name} · added by {f.by}</span>
+          {fileViewHref(f.url, f.name) && (
+            <a href={fileViewHref(f.url, f.name) || "#"} target="_blank" rel="noreferrer" className="shrink-0 font-semibold text-brand-600 hover:underline">Open in new tab</a>
+          )}
+        </div>
+        <div className="max-h-[60vh] overflow-auto rounded-control bg-surface-1">
+          <FilePreviewPane key={f.url} url={f.url} title={f.name} downloadName={f.name} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function JdBody({ text, title, files }: { text: string; title?: string; files?: Role["jd_files"] }) {
+  const blocks = jdIsPlaceholder(text, title) ? [] : jdBlocks(text);
+  const hasFiles = !!files?.length;
+  if (!blocks.length && hasFiles) return <JdFiles files={files!} />;
+  if (!blocks.length) return <p className="text-sm text-muted">No job description has been attached to this role yet.</p>;
   const out: React.ReactNode[] = [];
   let items: string[] = [];
   const flush = (k: number) => {
@@ -297,7 +381,17 @@ function JdBody({ text }: { text: string }) {
       : <p key={i} className="text-sm leading-relaxed text-secondary">{b.text}</p>);
   });
   flush(blocks.length);
-  return <div className="space-y-2">{out}</div>;
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2">{out}</div>
+      {hasFiles && (
+        <div>
+          <h4 className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-muted">JD file{files!.length > 1 ? "s" : ""}</h4>
+          <JdFiles files={files!} />
+        </div>
+      )}
+    </div>
+  );
 }
 
 function SkillChips({ role }: { role: Role }) {
@@ -330,13 +424,15 @@ function RoleDialog({ role, onClose, onApply }: { role: Role; onClose: () => voi
             <span className="rounded-full bg-white/20 px-2.5 py-0.5 font-semibold">{fit.label}{role.fit.score != null ? ` · ${role.fit.score}%` : ""}</span>
             {role.posted && <span className="text-white/80">Posted {fmtDateShort(role.posted)}</span>}
             {role.applied && <span className="rounded-full bg-[#fff] px-2.5 py-0.5 font-semibold text-[#065f46]">Applied · {role.applied.label}</span>}
+            {role.code && <span className="text-white/70">{role.code}</span>}
           </div>
+          <div className="mt-3"><RoleFacts role={role} light /></div>
         </div>
       )}>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
         <section>
           <h3 className="mb-2 flex items-center gap-1.5 text-sm font-bold text-primary"><FileText size={15} className="text-brand-600" /> Job description</h3>
-          <JdBody text={role.jd} />
+          <JdBody text={role.jd} title={role.title} files={role.jd_files} />
         </section>
         <aside className="space-y-3 lg:sticky lg:top-0 lg:self-start">
           <div className="flex items-center gap-3 rounded-card border border-subtle bg-surface-2 p-3">
@@ -380,10 +476,12 @@ export function OpenPositions({ toast, resumePercent, goResume, focus }: {
   const { data, meta, error, load } = useLoad<{ roles: Role[]; your_skills: string[]; counts: { open: number; good_fit: number; applied: number } }>("/api/my-workspace/opportunities");
   const [q, setQ] = useState("");
   const [f, setF] = useState<RoleFilter>("all");
+  const [city, setCity] = useState("");
   const [viewing, setViewing] = useState<Role | null>(null);
   const [applying, setApplying] = useState<Role | null>(null);
   const [focusDone, setFocusDone] = useState(false);
-  const shown = useMemo(() => filterRoles(data?.roles || [], q, f), [data, q, f]);
+  const shown = useMemo(() => filterRoles(data?.roles || [], q, f, city), [data, q, f, city]);
+  const cities = useMemo(() => roleCities(data?.roles || []), [data]);
   const ready = Number(meta.resume_ready_pct ?? 70);
   const resumePct = resumePercent ?? Number(meta.resume_percent ?? 0);
   const focusRole = useMemo(() => findFocusRole(data?.roles || [], focus), [data, focus]);
@@ -419,9 +517,19 @@ export function OpenPositions({ toast, resumePercent, goResume, focus }: {
       <div className="flex flex-wrap items-center gap-2 rounded-card border border-subtle bg-surface-1 p-3 shadow-raised">
         <label className="relative min-w-[220px] flex-1">
           <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search role, skill or JD…" aria-label="Search positions"
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search role, skill, location or JD…" aria-label="Search positions"
             className="w-full rounded-control border border-subtle bg-surface-1 py-1.5 pl-8 pr-2 text-sm text-primary" />
         </label>
+        {cities.length > 0 && (
+          <label className="inline-flex items-center gap-1.5 text-xs text-secondary">
+            <MapPin size={13} />
+            <select value={city} onChange={(e) => setCity(e.target.value)} aria-label="Location"
+              className="rounded-control border border-subtle bg-surface-1 px-2 py-1.5 text-xs text-primary">
+              <option value="">All locations</option>
+              {cities.map((c) => <option key={c.city} value={c.city}>{c.city} ({c.n})</option>)}
+            </select>
+          </label>
+        )}
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show">
           {FILTERS.map((x) => (
             <button key={x.key} type="button" aria-pressed={f === x.key} onClick={() => setF(x.key)}
@@ -434,7 +542,7 @@ export function OpenPositions({ toast, resumePercent, goResume, focus }: {
       {shown.length === 0 && <p className="rounded-card border border-dashed border-subtle p-6 text-center text-sm text-muted">No open position matches.</p>}
       <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
         {shown.map((r) => {
-          const preview = jdPreview(r.jd);
+          const preview = jdIsPlaceholder(r.jd, r.title) ? "" : jdPreview(r.jd);
           return (
             <article key={r.id}
               className={`flex flex-col rounded-card border bg-surface-1 p-4 shadow-raised transition-colors hover:border-strong ${focusRole?.id === r.id ? "border-emerald-400 ring-2 ring-emerald-300/60" : "border-subtle"}`}>
@@ -448,7 +556,12 @@ export function OpenPositions({ toast, resumePercent, goResume, focus }: {
                   </div>
                 </div>
               </header>
-              <p className="mt-3 line-clamp-3 text-sm leading-relaxed text-secondary">{preview || "The job description is being written — ask TA for details."}</p>
+              <div className="mt-3"><RoleFacts role={r} /></div>
+              {preview
+                ? <p className="mt-3 line-clamp-3 text-sm leading-relaxed text-secondary">{preview}</p>
+                : (r.jd_files?.length
+                  ? <p className="mt-3 flex items-center gap-1.5 text-sm text-secondary"><FileText size={14} className="text-brand-600" /> JD attached ({r.jd_files.length} file{r.jd_files.length > 1 ? "s" : ""}) — open it below.</p>
+                  : null)}
               {r.skills.length > 0 && <div className="mt-3"><SkillChips role={r} /></div>}
               <div className="flex-1" />
               <footer className="mt-3 flex items-center justify-between gap-2 border-t border-subtle pt-3">
@@ -469,7 +582,7 @@ export function OpenPositions({ toast, resumePercent, goResume, focus }: {
           );
         })}
       </div>
-      <p className="text-[11px] text-muted">Only the role and its job description are shown. Matching reads your skills: {data.your_skills.join(", ") || "none yet — add them to your resume"}.</p>
+      <p className="text-[11px] text-muted">The role, where it is and its job description are shown — never the customer or the commercials. Matching reads your skills: {data.your_skills.join(", ") || "none yet — add them to your resume"}.</p>
       {viewing && !applying && (
         <RoleDialog role={viewing} onClose={() => setViewing(null)} onApply={() => setApplying(viewing)} />
       )}

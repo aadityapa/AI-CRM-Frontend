@@ -36,7 +36,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Clock, FileImage, Link2, Lock, MapPin, Pencil, Percent, Plus, Trash2, Upload, Wallet, X } from "lucide-react";
 import {
-  DEFAULT_SECTIONS, TdsChip, TdsDeductionModal, TdsDetailModal, netDue,
+  DEFAULT_SECTIONS, TdsChip, TdsDeductionModal, TdsDetailModal, netDue, tdsChipText, tdsPayload,
   type TdsChoice, type TdsInfo, type TdsSection,
 } from "../components/invoice/TdsDeduction";
 import { DialogActions, DialogFailure, DialogHero, DialogSection } from "../components/dialogKit";
@@ -774,7 +774,14 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
     setTdsAsk(o);
   };
   const answerTds = (o: InvoiceOption, choice: TdsChoice | null) => {
+    const wasReceived = tdsMap[o.id]?.base === "received";
     setTdsMap((m) => ({ ...m, [o.id]: choice }));
+    // "Amount received" (30 Nov 2026): that amount is the cash on this invoice.
+    if (choice?.base === "received" && choice.received != null) {
+      setTyped((m) => ({ ...m, [o.id]: choice.received!.toFixed(2) }));
+    } else if (wasReceived) {
+      setTyped((m) => { const n = { ...m }; delete n[o.id]; return n; });
+    }
     setSelected((s) => new Set(s).add(o.id));
     setTdsAsk(null);
   };
@@ -795,9 +802,7 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
         items: branchOptions.filter((o) => selected.has(o.id)).map((o) => ({
           invoice_id: o.id, amount: typed[o.id] != null && typed[o.id] !== "" ? Number(typed[o.id]) : null })),
         proof_url: proof?.url || null, proof_name: proof?.name || null,
-        tds: [...selected].filter((id) => tdsMap[id]).map((id) => ({
-          invoice_id: id, tds_rate: tdsMap[id]!.rate, tds_base: tdsMap[id]!.base, section: tdsMap[id]!.section || null,
-        })),
+        tds: [...selected].filter((id) => tdsMap[id]).map((id) => ({ invoice_id: id, ...tdsPayload(tdsMap[id]!) })),
       });
       onSaved(res.message || "Received amount recorded");
     } catch (e: any) {
@@ -1041,7 +1046,10 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
                                 className="h-7 w-28 rounded-control border border-subtle bg-surface-1 px-2 text-right text-xs tabular-nums text-primary"
                                 value={typed[o.id] ?? ""} placeholder={String(take || 0)}
                                 aria-label={`Amount on ${o.invoice_number}`}
-                                title="Less than the balance? Type what goes on this invoice — the rest stays due (settle it later if it will not come)"
+                                readOnly={tdsMap[o.id]?.base === "received"}
+                                title={tdsMap[o.id]?.base === "received"
+                                  ? "Set by the TDS step (amount received) — press Change to edit it"
+                                  : "Less than the balance? Type what goes on this invoice — the rest stays due (settle it later if it will not come)"}
                                 onChange={(e) => setTyped((m) => ({ ...m, [o.id]: e.target.value }))} />
                             </label>
                             {o.tds ? (
@@ -1049,7 +1057,7 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
                             ) : tdsMap[o.id] ? (
                               <>
                                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 ring-1 ring-inset ring-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-800">
-                                  <Percent size={11} aria-hidden /> TDS {tdsMap[o.id]!.rate}% · {inr(tdsMap[o.id]!.amount)} pending from client
+                                  <Percent size={11} aria-hidden /> {tdsChipText(tdsMap[o.id]!)}
                                 </span>
                                 <span className="font-semibold text-emerald-700 dark:text-emerald-300">To receive {inr(dueFor(o))}</span>
                                 <button type="button" className="inline-flex items-center gap-1 font-semibold text-sky-600 hover:underline" onClick={() => setTdsAsk(o)}>

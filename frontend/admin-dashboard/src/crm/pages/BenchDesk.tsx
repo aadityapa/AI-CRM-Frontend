@@ -28,6 +28,7 @@ import { ConfirmModal, ErrorBox, btnPrimary, btnSecondary, useToast } from "../c
 import { toDateKey } from "../lib/calendarDates";
 import { FileLink } from "../components/FileUpload";
 import { ResumeEditor } from "../components/resume/ResumeEditor";
+import { EmployeeCareerEntries, EmployeeReferrals } from "../components/workspace/EmployeeHistory";
 import {
   ActivityList, BenchCard as Card, HistoryTimeline, TaskCard, TaskDialog, TaskManageButtons, benchTone, chip, daysText, missingDays,
   type BenchRow, type Person, type Task, type TaskDraft,
@@ -288,7 +289,11 @@ function PersonCard({ r, canEdit, selected, onSelect, onMove }: {
               {[r.designation, r.department, r.experience_years != null ? `${r.experience_years} yrs` : null, r.work_location].filter(Boolean).join(" · ") || "—"}
             </p>
           </div>
-          {bench ? (
+          {bench && r.own_current?.length ? (
+            <span className={`${chip} bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-200`} title={`${r.own_current[0].project} — recorded by the employee in My history`}>
+              <Briefcase size={11} /> Self-recorded project
+            </span>
+          ) : bench ? (
             <span className={`${chip} ${benchTone(r.bench_days)}`} title={r.bench_since ? `Since ${fmtDateShort(r.bench_since)}` : undefined}>
               <Coffee size={11} /> {daysText(r.bench_days)}
             </span>
@@ -422,9 +427,11 @@ export function BenchPersonPage() {
         title={p.name}
         subtitle={[p.employee_code, p.designation, p.department, p.experience_years != null ? `${p.experience_years} yrs experience` : null].filter(Boolean).join(" · ")}
         stats={[
-          bench ? { label: "On the bench", value: daysText(p.bench_days), title: p.bench_since ? `Since ${fmtDateShort(p.bench_since)}` : undefined }
+          bench && p.own_current?.length ? { label: "Self-recorded project", value: p.own_current[0].project, title: "Recorded by the employee in My history" }
+            : bench ? { label: "On the bench", value: daysText(p.bench_days), title: p.bench_since ? `Since ${fmtDateShort(p.bench_since)}` : undefined }
                 : { label: "Deployed on", value: p.current.map((c) => c.project).join(", ") || "—" },
-          { label: "Projects so far", value: p.projects_count },
+          { label: "Projects so far", value: p.projects_count + (p.own_projects_count || 0),
+            title: p.own_projects_count ? `${p.projects_count} Karnex · ${p.own_projects_count} recorded by the employee` : undefined },
           { label: "Total bench time", value: daysText(p.total_bench_days) },
           { label: "Open tasks", value: open.length },
           { label: "Resume", value: p.resume_percent == null ? "Not started" : `${p.resume_percent}%` },
@@ -528,10 +535,17 @@ export function BenchPersonPage() {
       )}
 
       {sec === "history" && (
-        <Card title="Projects and bench periods, newest first" icon={History}>
-          <p className="mb-3 text-xs text-muted">{p.projects_count} project(s) · {p.bench_spells} bench period(s), {daysText(p.total_bench_days)} in all.</p>
-          <HistoryTimeline items={p.timeline} showRates />
-        </Card>
+        <div className="grid gap-4 xl:grid-cols-2">
+          <Card title="Karnex projects and bench periods, newest first" icon={History}>
+            <p className="mb-3 text-xs text-muted">{p.projects_count} project(s) · {p.bench_spells} bench period(s), {daysText(p.total_bench_days)} in all.</p>
+            <HistoryTimeline items={p.timeline} showRates />
+          </Card>
+          {/* 27 Nov 2026: what the person wrote about themselves in My Workspace (Admin corrects / removes). */}
+          <div className="space-y-4">
+            <EmployeeCareerEntries employeeId={p.id} toast={toast} />
+            <EmployeeReferrals employeeId={p.id} />
+          </div>
+        </div>
       )}
 
       {sec === "tasks" && (

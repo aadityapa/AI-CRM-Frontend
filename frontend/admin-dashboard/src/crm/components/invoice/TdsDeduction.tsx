@@ -25,10 +25,56 @@ import { CrmLink } from "../../routerHooks";
 import { Modal, inputCls } from "../ui";
 import { DialogActions, DialogFailure, DialogHero, DialogSection, WhatHappens, useCtrlEnter } from "../dialogKit";
 
-export type TdsBase = "taxable" | "total";
+/** "received" (30 Nov 2026): Finance types what the customer paid; the TDS is
+ * the rest of the open balance and the typed amount is the cash mapped. */
+export type TdsBase = "taxable" | "total" | "received";
 export type TdsSection = { section: string; rate: number; label: string };
-/** What Finance chose for one invoice in the receipt dialog. */
-export type TdsChoice = { rate: number; base: TdsBase; section?: string | null; amount: number; baseAmount: number };
+/** What Finance chose for one invoice in the receipt dialog. With base
+ * "received", `received` is the cash this invoice takes and `rate` is only the
+ * implied % (not sent). */
+export type TdsChoice = {
+  rate: number; base: TdsBase; section?: string | null; amount: number; baseAmount: number; received?: number | null;
+};
+
+/** Same ceiling as the server's `services/tds.MAX_RATE`. */
+export const MAX_TDS_RATE = 30;
+
+/** PURE — mirror of `services/tds.received_split`: the TDS left once the
+ * customer paid `received`, the implied % on the value before GST, and the first
+ * reason it cannot be used. */
+export function receivedSplit(inv: Pick<TdsInvoice, "sub_total" | "balance_amount">, received: number | null) {
+  const balance = round2(Number(inv.balance_amount) || 0);
+  const sub = round2(Number(inv.sub_total) || 0);
+  const got = received == null || !Number.isFinite(received) ? null : round2(received);
+  const amount = got == null ? 0 : Math.max(0, round2(balance - got));
+  const pct = sub > 0 ? round2((amount * 100) / sub) : null;
+  let problem = "";
+  if (got == null || got <= 0) problem = "Type the amount the customer paid for this invoice";
+  else if (got >= balance) problem = "That pays the whole open balance — nothing was withheld, choose No TDS";
+  else if (pct != null && pct > MAX_TDS_RATE) problem = `₹${amount.toLocaleString("en-IN")} left is ${pct}% of the value before GST — that looks like a part payment, not TDS`;
+  return { received: got, amount, pct, problem };
+}
+
+/** PURE — the payload fields for one TDS choice (receipt + record-tds). */
+export function tdsPayload(c: TdsChoice) {
+  return c.base === "received"
+    ? { tds_rate: null, tds_base: "received", received_amount: c.received ?? null, section: c.section || null }
+    : { tds_rate: c.rate, tds_base: c.base, section: c.section || null };
+}
+
+/** PURE — the chip on a ticked invoice before saving. */
+export function tdsChipText(c: TdsChoice) {
+  return c.base === "received"
+    ? `Received ${inr(c.received ?? 0)} · TDS ${inr(c.amount)} (${c.rate}%) pending from client`
+    : `TDS ${c.rate}% · ${inr(c.amount)} pending from client`;
+}
+
+/** PURE — words for how a booked TDS was worked out. */
+export function tdsBasisText(t: Pick<TdsInfo, "tds_rate" | "tds_base" | "base_amount">) {
+  if (t.tds_base === "received") return `Rest of the balance after ${t.base_amount != null ? inr(t.base_amount) : "the amount"} received`;
+  if (t.tds_rate != null) return `${t.tds_rate}% on ${t.tds_base === "total" ? "the invoice total" : "the value before GST"}${t.base_amount != null ? ` (${inr(t.base_amount)})` : ""}`;
+  return "Amount entered by hand";
+}
 /** A booked TDS record as the server serialises it. */
 export type TdsInfo = {
   id: number; invoice_id: number; tds_amount: number; tds_paid: number; tds_balance: number;
@@ -126,31 +172,39 @@ export function TdsDeductionModal({
   const [rate, setRate] = useState<string>(String(initial?.rate ?? defaultRate));
   const [base, setBase] = useState<TdsBase>(initial?.base ?? "taxable");
   const [section, setSection] = useState<string>(initial?.section ?? (sections.find((s) => s.rate === (initial?.rate ?? defaultRate))?.section || ""));
+  const [receivedText, setReceivedText] = useState<string>(initial?.received != null ? String(initial.received) : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const byReceived = base === "received";
   const r = Number(rate);
-  const rateOk = deducted ? r > 0 && r <= 30 : true;
-  const { baseAmount, amount } = useMemo(
-    () => computeTds(invoice, deducted && rateOk ? r : 0, base), [invoice, deducted, rateOk, r, base]);
+  const rateOk = deducted && !byReceived ? r > 0 && r <= MAX_TDS_RATE : true;
+  const typedReceived = receivedText.trim() === "" ? null : Number(receivedText.replace(/[₹,\s]/g, ""));
+  const split = useMemo(() => receivedSplit(invoice, typedReceived), [invoice, typedReceived]);
+  const byRate = useMemo(
+    () => computeTds(invoice, deducted && rateOk && !byReceived ? r : 0, byReceived ? "taxable" : base),
+    [invoice, deducted, rateOk, r, base, byReceived]);
+  const amount = byReceived ? split.amount : byRate.amount;
+  const baseAmount = byReceived ? (split.received ?? 0) : byRate.baseAmount;
   const balance = Number(invoice.balance_amount || 0);
-  const tooMuch = deducted && amount > balance + 0.001;
-  const net = netDue(balance, deducted ? amount : 0);
+  const tooMuch = deducted && !byReceived && amount > balance + 0.001;
+  const net = deducted && byReceived ? (split.received ?? 0) : netDue(balance, deducted ? amount : 0);
   const gst = round2(Number(invoice.tax_amount || 0));
-  const problem = !rateOk ? "Enter a TDS rate between 0 and 30 %" : tooMuch ? `TDS is more than the open balance ${inr(balance)}` : "";
+  const problem = !deducted ? ""
+    : byReceived ? split.problem
+    : !rateOk ? `Enter a TDS rate between 0 and ${MAX_TDS_RATE} %` : tooMuch ? `TDS is more than the open balance ${inr(balance)}` : "";
 
   const save = async () => {
     if (problem) return;
-    const choice: TdsChoice | null = deducted
-      ? { rate: r, base, section: section || null, amount, baseAmount } : null;
+    const choice: TdsChoice | null = !deducted ? null : byReceived
+      ? { rate: split.pct ?? 0, base: "received", section: section || null, amount, baseAmount, received: split.received }
+      : { rate: r, base, section: section || null, amount, baseAmount };
     if (mode === "choose") { onSave?.(choice); return; }
     if (!choice) { onClose(); return; }
     setBusy(true);
     setError("");
     try {
-      const res = await crmPost(`/api/invoices/${invoice.id}/record-tds`, {
-        tds_rate: choice.rate, tds_base: choice.base, section: choice.section || null,
-      });
+      const res = await crmPost(`/api/invoices/${invoice.id}/record-tds`, tdsPayload(choice));
       onSaved?.(res.message || "TDS recorded — pending from client");
     } catch (e: any) {
       setError(e?.message || "Could not record the TDS");
@@ -192,9 +246,60 @@ export function TdsDeductionModal({
           </DialogSection>
 
           {deducted && (
-            <DialogSection n={2} title="Rate and base" tone="amber" done={rateOk}
-              hint="TDS is normally on the value before GST when GST is shown separately on the invoice.">
+            <DialogSection n={2} title="How the TDS is worked out" tone="amber" done={!problem}
+              hint="TDS is normally on the value before GST. If you know what the customer actually paid, type it instead — the rest is the TDS.">
               <div className="space-y-3">
+                <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="TDS worked out on">
+                  <button type="button" role="radio" aria-checked={base === "taxable"} className={choiceCls(base === "taxable")} onClick={() => setBase("taxable")}>
+                    <span className="block font-semibold text-primary">Value before GST <span className="text-[11px] font-normal text-emerald-700 dark:text-emerald-300">· usual</span></span>
+                    <span className="block text-xs text-muted tabular-nums">{inr(invoice.sub_total)} × rate</span>
+                  </button>
+                  <button type="button" role="radio" aria-checked={base === "total"} className={choiceCls(base === "total")} onClick={() => setBase("total")}>
+                    <span className="block font-semibold text-primary">Invoice total (incl. GST)</span>
+                    <span className="block text-xs text-muted tabular-nums">{inr(invoice.grand_total)} × rate</span>
+                  </button>
+                  <button type="button" role="radio" aria-checked={byReceived} className={choiceCls(byReceived)} onClick={() => setBase("received")}>
+                    <span className="block font-semibold text-primary">Amount received <span className="text-[11px] font-normal text-sky-700 dark:text-sky-300">· you type it</span></span>
+                    <span className="block text-xs text-muted">What hit the bank for this invoice; the rest is TDS</span>
+                  </button>
+                </div>
+
+                {byReceived ? (
+                  <div className="space-y-2">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-semibold text-secondary">Amount received from {customerName || "the customer"} for {num} (₹) *</span>
+                        <input type="text" inputMode="decimal" autoComplete="off" className={`${inputCls} text-lg font-bold tabular-nums`}
+                          value={receivedText} placeholder={`less than ${inr(balance)}`}
+                          onChange={(e) => setReceivedText(e.target.value)} aria-label="Amount received for this invoice" />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-semibold text-secondary">Section (optional)</span>
+                        <input className={`${inputCls} font-mono uppercase`} value={section} maxLength={16}
+                          placeholder="194J / 194C" onChange={(e) => setSection(e.target.value.toUpperCase())} />
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Fill the amount received">
+                      {[10, 2].map((p) => {
+                        const v = round2(balance - round2((Number(invoice.sub_total || 0) * p) / 100));
+                        return v > 0 ? (
+                          <button key={p} type="button" className={pill(typedReceived != null && Math.abs(typedReceived - v) < 0.005)}
+                            onClick={() => setReceivedText(v.toFixed(2))}>
+                            {inr(v)} <span className="font-normal opacity-80">({p}% withheld)</span>
+                          </button>
+                        ) : null;
+                      })}
+                    </div>
+                    {split.received != null && !split.problem && (
+                      <p className="rounded-control bg-surface-2 px-3 py-2 text-xs text-secondary">
+                        Open balance {inr(balance)} − received {inr(split.received)} = <b className="text-amber-700 dark:text-amber-300">TDS {inr(split.amount)}</b>
+                        {split.pct != null && <> · that is <b>{split.pct}%</b> of the value before GST</>}.
+                        {" "}{inr(split.received)} is mapped to this invoice as cash.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                <>
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="Common TDS rates">
                   {sections.map((s) => (
                     <button key={`${s.section}-${s.rate}`} type="button" title={s.label}
@@ -216,25 +321,17 @@ export function TdsDeductionModal({
                       placeholder="194J / 194C" onChange={(e) => setSection(e.target.value.toUpperCase())} />
                   </label>
                 </div>
-                <div>
-                  <span className="mb-1 block text-xs font-semibold text-secondary">Calculated on</span>
-                  <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="TDS base">
-                    <button type="button" role="radio" aria-checked={base === "taxable"} className={choiceCls(base === "taxable")} onClick={() => setBase("taxable")}>
-                      <span className="block font-semibold text-primary">Value before GST <span className="text-[11px] font-normal text-emerald-700 dark:text-emerald-300">· usual</span></span>
-                      <span className="block text-xs text-muted tabular-nums">{inr(invoice.sub_total)}</span>
-                    </button>
-                    <button type="button" role="radio" aria-checked={base === "total"} className={choiceCls(base === "total")} onClick={() => setBase("total")}>
-                      <span className="block font-semibold text-primary">Invoice total (incl. GST)</span>
-                      <span className="block text-xs text-muted tabular-nums">{inr(invoice.grand_total)}</span>
-                    </button>
-                  </div>
-                </div>
+                </>
+                )}
               </div>
             </DialogSection>
           )}
 
           {mode === "choose" && (
             <WhatHappens tone="amber" items={deducted ? [
+              ...(byReceived && split.received != null && !split.problem
+                ? [{ icon: Landmark, text: <>Exactly <b>{inr(split.received)}</b> of this received amount is mapped to {num} — no more, no less.</> }]
+                : []),
               { icon: Receipt, text: <>The invoice counts as settled by the cash <b>plus</b> the TDS.</> },
               { icon: Hourglass, text: <>TDS {inr(amount)} shows as <b>Pending from client</b> on this invoice and in the TDS register.</> },
               { icon: FileCheck2, text: "Mark it received when the Form 16A / 26AS shows it." },
@@ -257,7 +354,10 @@ export function TdsDeductionModal({
             <div className="flex justify-between"><dt className="text-muted">Open balance</dt><dd className="tabular-nums text-primary">{inr(balance)}</dd></div>
             {deducted && (
               <div className="flex justify-between text-amber-700 dark:text-amber-300">
-                <dt>TDS {rateOk ? `${r}%` : ""}<span className="block text-[11px]">on {inr(baseAmount)}</span></dt><dd className="font-semibold tabular-nums">− {inr(amount)}</dd>
+                <dt>{byReceived
+                  ? <>TDS{split.pct != null && !split.problem ? ` (${split.pct}%)` : ""}<span className="block text-[11px]">rest after {inr(split.received ?? 0)} received</span></>
+                  : <>TDS {rateOk ? `${r}%` : ""}<span className="block text-[11px]">on {inr(baseAmount)}</span></>}
+                </dt><dd className="font-semibold tabular-nums">− {inr(amount)}</dd>
               </div>
             )}
           </dl>
@@ -350,9 +450,7 @@ export function TdsDetailModal({ tds, invoiceNumber, canMark, onClose, onChanged
     }
   };
 
-  const rateLine = tds.tds_rate != null
-    ? `${tds.tds_rate}% on ${tds.tds_base === "total" ? "the invoice total" : "the value before GST"}${tds.base_amount != null ? ` (${inr(tds.base_amount)})` : ""}`
-    : "Amount entered by hand";
+  const rateLine = tdsBasisText(tds);
   return (
     <Modal title={`TDS on ${num}`} onClose={onClose} medium
       hero={<DialogHero tone={pending > 0 ? "amber" : "emerald"} icon={pending > 0 ? Hourglass : BadgeCheck}

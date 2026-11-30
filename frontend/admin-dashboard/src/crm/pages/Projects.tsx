@@ -29,6 +29,8 @@ import { ChangeEndDateButton, CloseProjectButton, ProjectClosureBanner } from ".
 import type { ProjectClosure } from "../components/ProjectClosure";
 import { useChangeEffect, usePageTab, useSessionState } from "../lib/pageState";
 import { WorkMonth } from "../components/WorkMonth";
+import { ProjectMilestonesTab } from "../components/ProjectMilestones";
+import { billingModelOf } from "../lib/milestones";
 
 /* ------------------------------------------------------------ types & consts */
 
@@ -58,6 +60,8 @@ type Project = {
   initial_no_billing_qty?: number | null;
   initial_no_billing_period?: string | null;
   status: string;
+  /** "TM" (timesheets) or "SOW" (milestones) — 0167. */
+  billing_model?: string | null;
   /** Last working day (25 Sep 2026) — set only through "Close project". */
   end_date?: string | null;
   closure?: ProjectClosure | null;
@@ -239,6 +243,7 @@ export function ProjectsListPage() {
         customer_id: customerFilter || undefined,
         opportunity_id: colFilters.opportunity?.value || undefined,
         billing_frequency: colFilters.billing_frequency?.value || undefined,
+        billing_model: colFilters.billing_model?.value || undefined,
       };
       if (view === "customer") {
         setRows(await fetchAllMaster<Project>("/api/projects", params));
@@ -299,7 +304,10 @@ export function ProjectsListPage() {
     { key: "opportunity", label: "Opportunity",
       filter: { type: "select", options: opps.map((o) => ({ value: String(o.id), label: `${o.opp_id ? `${o.opp_id} — ` : ""}${o.title}` })) },
       render: (r) => (r.opportunity_id ? oppTitle(r.opportunity_id) : "—") },
-    { key: "billing_frequency", label: "Billing frequency", render: (r) => pretty(r.billing_frequency),
+    { key: "billing_model", label: "Billed by", render: (r) => <BillingModelChip model={r.billing_model} />,
+      filter: { type: "select", options: [{ value: "TM", label: "T&M — timesheets" }, { value: "SOW", label: "SOW — milestones" }] } },
+    { key: "billing_frequency", label: "Billing frequency",
+      render: (r) => (billingModelOf(r.billing_model) === "SOW" ? <span className="text-muted">By milestone</span> : pretty(r.billing_frequency)),
       filter: { type: "select", options: ["Monthly", "Bi_Weekly", "Weekly", "Quarterly", "Yearly"]
         .map((v) => ({ value: v, label: pretty(v) })) } },
     { key: "status", label: "Status", render: (r) => (
@@ -483,7 +491,10 @@ export function ProjectDetailPage() {
   const [tab, setTab] = usePageTab<string>("tab", "overview");
   // Each project tab is a sub-tab a template / custom role can switch off (22 Oct 2026).
   const pageSub = useSubTabs("projects");
-  const projTabKeys = ["overview", "team", "timesheets", "finance", "comm"].filter((k) => pageSub.allowed(k));
+  // A SOW project bills by milestone (30 Nov 2026): Milestones replaces Timesheet.
+  const isSow = billingModelOf(project?.billing_model) === "SOW";
+  const projTabKeys = ["overview", "team", isSow ? "milestones" : "timesheets", "finance", "comm"]
+    .filter((k) => pageSub.allowed(k === "milestones" ? "timesheets" : k));
   const shownTab = projTabKeys.includes(tab) ? tab : (projTabKeys[0] || "");
   const [toast, showToast] = useToast();
   // 5 Nov 2026 — release / extension live on the green band, one click for the
@@ -526,7 +537,7 @@ export function ProjectDetailPage() {
       <PageHeader
         icon={FolderKanban}
         accent="teal"
-        eyebrow={project.customer_name ? `Project · ${project.customer_name}` : "Project"}
+        eyebrow={`${isSow ? "SOW project" : "T&M project"}${project.customer_name ? ` · ${project.customer_name}` : ""}`}
         title={project.name}
         subtitle={project.branch_name ? <>Branch: {project.branch_name}</> : undefined}
         stats={[
@@ -563,6 +574,7 @@ export function ProjectDetailPage() {
           { key: "overview", label: "Overview" },
           { key: "team", label: "Team", count: project.team?.length },
           { key: "timesheets", label: "Timesheet" },
+          { key: "milestones", label: "Milestones" },
           { key: "finance", label: "PO & Invoices" },
           { key: "comm", label: "Communication Matrix", count: project.communication_matrix?.length },
         ].filter((t) => projTabKeys.includes(t.key))}
@@ -573,6 +585,10 @@ export function ProjectDetailPage() {
       {shownTab === "team" && <TeamTab project={project} reload={load} showToast={showToast} />}
       {shownTab === "comm" && <CommMatrixTab project={project} reload={load} showToast={showToast} />}
       {shownTab === "timesheets" && <ProjectTimesheetsTab project={project} />}
+      {shownTab === "milestones" && (
+        <ProjectMilestonesTab projectId={project.id} projectName={project.name}
+          customerName={project.customer_name} notify={showToast} />
+      )}
       {shownTab === "finance" && <FinanceTab project={project} />}
       {toast}
     </div>
@@ -640,6 +656,8 @@ function OverviewTab({
         <Info label="Opportunity" value={project.opportunity_title || (project.opportunity_id ? `#${project.opportunity_id}` : "— (not linked to a sales opportunity)")} />
         <Info label="Status" value={<StatusBadge status={project.status} />} />
         <Info label="Last working day" value={project.end_date ? fmtDate(project.end_date) : "— (open-ended)"} />
+        <Info label="Billed by" value={<BillingModelChip model={project.billing_model} />} />
+        {billingModelOf(project.billing_model) !== "SOW" && (<>
         <Info label="Billing cycle" value={`Day ${project.billing_cycle_start_day} – ${project.billing_cycle_end_day}`} />
         <Info label="Billing frequency" value={pretty(project.billing_frequency)} />
         <Info label="Max billable hrs/day" value={capValue(project.max_billable_hours_day, project.effective_policy?.max_billable_hours_per_day, project.effective_policy?.is_max_billable_hours_per_day)} />
@@ -648,6 +666,7 @@ function OverviewTab({
         <Info label="Working hrs/day" value={project.effective_policy?.working_hours_per_day ?? "—"} />
         <Info label="Full / half day (hrs)" value={project.effective_policy ? `${project.effective_policy.hours_required_full_day ?? "—"} / ${project.effective_policy.hours_required_half_day ?? "—"}` : "—"} />
         <Info label="Billable" value={project.effective_policy ? billableSummary(project.effective_policy) : "—"} />
+        </>)}
         {project.branch_name && <Info label="Branch policy" value={project.branch_name} />}
         <Info label="Created" value={fmtDate(project.created_at)} />
       </div>
@@ -1680,5 +1699,18 @@ function FinanceTab({ project }: { project: ProjectDetail }) {
         )}
       </section>
     </div>
+  );
+}
+
+/** T&M / SOW chip on the projects list (30 Nov 2026). */
+function BillingModelChip({ model }: { model?: string | null }) {
+  const sow = billingModelOf(model) === "SOW";
+  return (
+    <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ring-inset ${sow
+      ? "bg-teal-50 text-teal-800 ring-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:ring-teal-900"
+      : "bg-indigo-50 text-indigo-800 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-900"}`}
+      title={sow ? "SOW — billed by milestone, no timesheets" : "T&M — billed from timesheets"}>
+      {sow ? "SOW · milestones" : "T&M · timesheets"}
+    </span>
   );
 }

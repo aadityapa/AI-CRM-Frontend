@@ -12,7 +12,12 @@
  * Branch → form caps: max_billable_hours_per_day → max_billable_hours_day (etc.)
  */
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, Building2, CalendarClock, Check, CircleDot, Clock3, FolderKanban, GitBranch, Plus, Sparkles, Timer, Trash2, Users } from "lucide-react";
+import { ArrowRight, Building2, CalendarClock, Check, CircleDot, Clock3, Flag, FolderKanban, GitBranch, Layers, Plus, Sparkles, Timer, Trash2, TriangleAlert, Users } from "lucide-react";
+import {
+  BILLING_MODELS, MILESTONE_PICKS, billingModelOf, draftsProblem, draftsTotal, filledDrafts, newDraft, splitContract,
+  type BillingModel, type MilestoneDraft,
+} from "../lib/milestones";
+import { num, rupees } from "../lib/billingPlan";
 import { useActiveCustomers } from "../lib/activeCustomers";
 import { crmDelete, crmGet, crmPost, crmPut } from "../api";
 import { ConfirmModal, btnSecondary, inputCls } from "./ui";
@@ -55,6 +60,8 @@ export type ProjectWizardInitial = {
   id: number;
   name: string;
   status: string;
+  /** "TM" (timesheets) or "SOW" (milestones) — 0167. */
+  billing_model?: string | null;
   customer_id?: number;
   customer_name?: string | null;
   branch_id?: number | null;
@@ -87,7 +94,7 @@ export type ProjectWizardInitial = {
 type BranchOption = { id: number; branch_name: string };
 
 type SectionDef = {
-  key: PolicySectionKey | "projectDetails" | "projectDates" | "mapEmployees";
+  key: PolicySectionKey | "projectDetails" | "projectDates" | "mapEmployees" | "billingType" | "milestones";
   title: string;
   description: string;
   icon: React.ReactNode;
@@ -142,6 +149,22 @@ const EDIT_DATES_SECTION: SectionDef = {
   title: "Project Start Date",
   description: "When the team started — move it earlier and Draft timesheets open from that month.",
   icon: <CalendarClock size={18} />,
+};
+
+/** Edit only (30 Nov 2026): T&M (timesheets) or SOW (milestones). */
+const BILLING_TYPE_SECTION: SectionDef = {
+  key: "billingType",
+  title: "How the project is billed",
+  description: "T&M bills from timesheets; SOW bills by milestone with no timesheets.",
+  icon: <Layers size={18} />,
+};
+
+/** Create, SOW only (30 Nov 2026): the milestones Sales agreed with the customer. */
+const MILESTONES_SECTION: SectionDef = {
+  key: "milestones",
+  title: "Milestones",
+  description: "What each milestone is for, when and how much before GST. Optional — add them later too.",
+  icon: <Flag size={18} />,
 };
 
 const CREATE_DETAILS_SECTION: SectionDef = {
@@ -331,11 +354,23 @@ function ProjectWizard({
 }) {
   const isCreate = mode === "create";
   const projectId = initial?.id;
+  // 30 Nov 2026: T&M (timesheets) or SOW (milestones). A SOW project has no
+  // leave / billing-property steps — nothing is billed from hours.
+  const savedModel = billingModelOf(initial?.billing_model);
+  const [billingModel, setBillingModel] = useState<BillingModel>(savedModel);
+  const isSow = billingModel === "SOW";
+  const [msRows, setMsRows] = useState<MilestoneDraft[]>([newDraft(), newDraft()]);
+  const [contractValue, setContractValue] = useState("");
+  const [splitHow, setSplitHow] = useState("3");
   const sections = useMemo(
     () => (isCreate
-      ? [CREATE_DETAILS_SECTION, ...POLICY_SECTION_DEFS, MAP_EMPLOYEES_SECTION]
-      : [EDIT_DATES_SECTION, ...POLICY_SECTION_DEFS]),
-    [isCreate],
+      ? (isSow
+        ? [CREATE_DETAILS_SECTION, MILESTONES_SECTION, MAP_EMPLOYEES_SECTION]
+        : [CREATE_DETAILS_SECTION, ...POLICY_SECTION_DEFS, MAP_EMPLOYEES_SECTION])
+      : (isSow
+        ? [BILLING_TYPE_SECTION, EDIT_DATES_SECTION]
+        : [BILLING_TYPE_SECTION, EDIT_DATES_SECTION, ...POLICY_SECTION_DEFS])),
+    [isCreate, isSow],
   );
 
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -369,6 +404,7 @@ function ProjectWizard({
     setEmpRows((rows) => rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
   const filledEmpRows = empRows.filter((r) => r.employeeId || r.rate || r.onboarding);
   const [maxReached, setMaxReached] = useState(sections.length - 1);
+  useEffect(() => { setMaxReached((m) => Math.max(m, sections.length - 1)); }, [sections.length]);
   const [stepDir, setStepDir] = useState(1);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -479,6 +515,14 @@ function ProjectWizard({
     switch (key) {
       case "projectDates":
         return "complete"; // optional — saves on its own
+      case "billingType":
+        return "complete";
+      case "milestones": {
+        if (errors.ms) return "error";
+        const filled = filledDrafts(msRows);
+        if (!filled.length) return "empty";
+        return draftsProblem(msRows) ? "partial" : "complete";
+      }
       case "projectDetails":
         if (errors.name || errors.customer || errors.branch) return "error";
         if (!(name.trim() && customerId)) return "empty";
@@ -504,7 +548,7 @@ function ProjectWizard({
       case "mapEmployees":
         if (Object.keys(errors).some((k) => k.startsWith("emp_"))) return "error";
         if (filledEmpRows.length === 0) return "empty";
-        return filledEmpRows.every((r) => r.employeeId && Number(r.rate) > 0) ? "complete" : "partial";
+        return filledEmpRows.every((r) => r.employeeId && (isSow || Number(r.rate) > 0)) ? "complete" : "partial";
       default:
         return "empty";
     }
@@ -516,11 +560,13 @@ function ProjectWizard({
         key: s.key,
         title: s.title,
         ...(s.key === "projectDates" ? { icon: CalendarClock } : {}),
+        ...(s.key === "billingType" ? { icon: Layers } : {}),
+        ...(s.key === "milestones" ? { icon: Flag } : {}),
         sublabel: s.description.split(".")[0],
         status: sectionStatus(s.key),
       })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [name, status, customerId, branchId, branches, pol, leaveRows, errors, sections, empRows],
+    [name, status, customerId, branchId, branches, pol, leaveRows, errors, sections, empRows, msRows, isSow],
   );
 
   const stepCompletePct = (() => {
@@ -576,6 +622,10 @@ function ProjectWizard({
       if (!(ed >= 1 && ed <= 31)) errs.end = "Must be 1–31";
       if (!pol.billing_frequency) errs.freq = "Billing Frequency is required";
     }
+    if (key === "milestones") {
+      const p = draftsProblem(msRows);
+      if (p) errs.ms = p;
+    }
     if (key === "mapEmployees") {
       // Optional step: a fully-empty row is fine; a PARTLY-filled row is not.
       const seen = new Set<string>();
@@ -585,6 +635,7 @@ function ProjectWizard({
         if (!r.employeeId) errs[`emp_who_${i}`] = "Select the employee";
         else if (seen.has(r.employeeId)) errs[`emp_who_${i}`] = "Already added above";
         seen.add(r.employeeId);
+        if (isSow) return; // a SOW project bills by milestone — no rate per person
         if (!(Number(r.rate) > 0)) errs[`emp_rate_${i}`] = "Rate above zero required";
         if (!r.unit) errs[`emp_unit_${i}`] = BILLING_UNIT_REQUIRED;
       });
@@ -648,6 +699,7 @@ function ProjectWizard({
           billing_frequency: policy.billing_frequency,
           recurring_billing: policy.recurring_billing,
           branch_id: Number(branchId) || null,
+          billing_model: billingModel,
         };
         if (pol.holidays_billable) body.holidays_billable = true;
         if (pol.weekoff_billable) body.weekoff_billable = true;
@@ -676,31 +728,54 @@ function ProjectWizard({
         }
         const res = await crmPost<{ id: number }>("/api/projects", body);
         const created = res.data;
-        const leaveErrors = await createLeavePolicies(created.id);
+        const leaveErrors = isSow ? [] : await createLeavePolicies(created.id);
+        // SOW: the milestones typed in the wizard (best-effort per row, like mapping).
+        let msSaved = 0;
+        const msErrors: string[] = [];
+        if (isSow) {
+          for (const m of filledDrafts(msRows)) {
+            try {
+              await crmPost(`/api/projects/${created.id}/milestones`, {
+                description: m.description.trim(), amount: num(m.amount), planned_date: m.planned_date || null,
+              });
+              msSaved += 1;
+            } catch (e: any) {
+              msErrors.push(`${m.description || "milestone"}: ${e?.message || "failed"}`);
+            }
+          }
+        }
         // Map Employees step (best-effort per row): the project EXISTS now, so
         // a failed mapping must not roll anything back — it is reported and
         // repeatable from Project Employees.
-        const toMap = empRows.filter((r) => r.employeeId && Number(r.rate) > 0);
+        const toMap = empRows.filter((r) => r.employeeId && (isSow || Number(r.rate) > 0));
         let mapped = 0;
         const mapErrors: string[] = [];
         for (const r of toMap) {
           const effFrom = r.onboarding || new Date().toISOString().slice(0, 10);
           try {
-            await crmPost(`/api/projects/${created.id}/employees`, {
-              employee_id: Number(r.employeeId),
-              billing_rate: Number(r.rate),
-              billing_unit: r.unit,
-              work_mode: r.location,
-              onboarding_date: r.onboarding || null,
-              rates: [{ effective_from: effFrom, rate: Number(r.rate) }],
-            });
+            await crmPost(`/api/projects/${created.id}/employees`, isSow
+              ? { employee_id: Number(r.employeeId), billing_rate: 0, billing_unit: "Monthly",
+                work_mode: r.location, onboarding_date: r.onboarding || null }
+              : {
+                employee_id: Number(r.employeeId),
+                billing_rate: Number(r.rate),
+                billing_unit: r.unit,
+                work_mode: r.location,
+                onboarding_date: r.onboarding || null,
+                rates: [{ effective_from: effFrom, rate: Number(r.rate) }],
+              });
             mapped += 1;
           } catch (e: any) {
             const who = empOptions.find((o) => String(o.id) === r.employeeId)?.label || `#${r.employeeId}`;
             mapErrors.push(`${who}: ${e?.message || "failed"}`);
           }
         }
-        if (leaveErrors.length) {
+        const msNote = isSow ? ` · ${msSaved} milestone${msSaved === 1 ? "" : "s"} added` : "";
+        if (msErrors.length) {
+          notify(`SOW project created${msNote} · not saved: ${msErrors.join("; ")} — add them on the Milestones tab`, "err");
+        } else if (isSow) {
+          notify(`SOW project created${msNote}${mapped ? ` · ${mapped} employee${mapped === 1 ? "" : "s"} mapped` : ""}`);
+        } else if (leaveErrors.length) {
           notify(`Project created · ${mapped} employee${mapped === 1 ? "" : "s"} mapped · `
             + `leave policies not saved: ${leaveErrors.join("; ")} — add them in Edit Project`, "err");
         } else if (mapErrors.length) {
@@ -717,10 +792,13 @@ function ProjectWizard({
           name: name.trim(),
           status,
           branch_id: Number(branchId) || null,
-          ...policy,
+          billing_model: billingModel,
+          ...(isSow ? {} : policy),
         });
-        await syncLeavePolicies(projectId);
-        notify("Project updated");
+        if (!isSow) await syncLeavePolicies(projectId);
+        notify(billingModel !== savedModel
+          ? `Project updated — now a ${billingModel === "SOW" ? "SOW project, billed by milestone" : "T&M project, billed from timesheets"}`
+          : "Project updated");
         onSaved({ id: projectId });
       }
     } catch (e: any) {
@@ -983,9 +1061,11 @@ function ProjectWizard({
         return (
           <div className="space-y-4">
             <p className="text-xs text-muted">
-              Optional — map the team now, or skip and use Project Employees → Map employee later.
-              Each row needs the employee and a billing rate; the rate takes effect from the
-              onboarding date (today when blank).
+              {isSow
+                ? "Optional — who works on this SOW project. No rate here: the project is billed by milestone."
+                : <>Optional — map the team now, or skip and use Project Employees → Map employee later.
+                  Each row needs the employee and a billing rate; the rate takes effect from the
+                  onboarding date (today when blank).</>}
             </p>
             {empRows.map((r, i) => {
               const picked = empOptions.find((e) => String(e.id) === r.employeeId);
@@ -1031,6 +1111,7 @@ function ProjectWizard({
                       <input type="date" className={inputCls} value={r.onboarding}
                         onChange={(e) => setEmpRow(i, { onboarding: e.target.value })} />
                     </WizardField>
+                    {!isSow && (<>
                     <WizardField label="Billing rate (₹)" required={!!r.employeeId} error={errors[`emp_rate_${i}`]} filled={Number(r.rate) > 0}>
                       <input type="number" min={0} step="0.01" className={inputCls} value={r.rate}
                         placeholder="e.g. 85000"
@@ -1044,6 +1125,7 @@ function ProjectWizard({
                         {BILLING_UNITS.map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
                       </select>
                     </WizardField>
+                    </>)}
                     <WizardField label="Location" filled>
                       <select className={inputCls} value={r.location} onChange={(e) => setEmpRow(i, { location: e.target.value })}>
                         {MAP_LOCATIONS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
@@ -1079,9 +1161,30 @@ function ProjectWizard({
             </WizardGroup>
           </div>
         );
+      case "billingType":
+        return (
+          <div className="space-y-4">
+            <BillingModelChooser value={billingModel} onChange={setBillingModel} />
+            {billingModel !== savedModel && (
+              <p className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+                <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
+                {billingModel === "SOW"
+                  ? "After saving, this project has a Milestones tab instead of Timesheet and owes no timesheets. Timesheets already made stay as they are."
+                  : "After saving, the team owes monthly timesheets again and the Timesheet tab comes back. Milestones already added stay on record."}
+              </p>
+            )}
+          </div>
+        );
+      case "milestones":
+        return (
+          <MilestonesStep rows={msRows} setRows={setMsRows} error={errors.ms}
+            contractValue={contractValue} setContractValue={setContractValue}
+            splitHow={splitHow} setSplitHow={setSplitHow} />
+        );
       case "projectDetails":
         return (
           <div className="space-y-4">
+            <BillingModelChooser value={billingModel} onChange={setBillingModel} />
             <WizardGroup
               icon={FolderKanban}
               title="Name the project"
@@ -1215,7 +1318,8 @@ function ProjectWizard({
               ) : (
                 <span>After this step:</span>
               )}
-              {["Leave & holiday policy", "Billing properties", "Map employees (optional)"].map((t, i) => (
+              {(isSow ? ["Milestones", "Map employees (optional)"]
+                : ["Leave & holiday policy", "Billing properties", "Map employees (optional)"]).map((t, i) => (
                 <span key={t} className="inline-flex items-center gap-2">
                   {i > 0 ? <ArrowRight size={12} aria-hidden /> : null}
                   <span className="rounded-full bg-[color:var(--wiz-bg)] px-2.5 py-1 font-semibold text-[color:var(--wiz-text)] ring-1 ring-inset ring-[color:var(--wiz-border)]">{t}</span>
@@ -1384,5 +1488,159 @@ export function CreateProjectWizard({
       onSaved={(p) => { if (p) onSaved(p); }}
       notify={notify}
     />
+  );
+}
+
+/* ============================================ T&M or SOW (30 Nov 2026) */
+
+/** The two ways a project is billed — big radio cards. */
+export function BillingModelChooser({ value, onChange }: { value: BillingModel; onChange: (v: BillingModel) => void }) {
+  return (
+    <section className="rounded-2xl border border-[color:var(--wiz-border)] bg-[color:var(--wiz-bg)] p-4 sm:p-5">
+      <header className="mb-3 flex items-center gap-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-fuchsia-500 to-indigo-600 text-white shadow">
+          <Layers size={17} aria-hidden />
+        </span>
+        <div>
+          <h3 className="text-sm font-bold text-[color:var(--wiz-text)]">How is this project billed?</h3>
+          <p className="text-xs text-[color:var(--wiz-muted)]">This decides whether the project has timesheets or milestones.</p>
+        </div>
+      </header>
+      <div role="radiogroup" aria-label="How the project is billed" className="grid gap-3 sm:grid-cols-2">
+        {BILLING_MODELS.map((m) => {
+          const on = value === m.key;
+          const sow = m.key === "SOW";
+          return (
+            <button key={m.key} type="button" role="radio" aria-checked={on} onClick={() => onChange(m.key)}
+              className={`relative rounded-2xl border p-4 text-left transition-shadow duration-micro ${on
+                ? `border-transparent bg-[color:var(--wiz-elevated)] shadow-raised ring-2 ${sow ? "ring-teal-500" : "ring-indigo-500"}`
+                : "border-[color:var(--wiz-border)] bg-[color:var(--wiz-elevated)] hover:shadow-raised"}`}>
+              <span className="flex items-center gap-3">
+                <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-[#fff] shadow ${sow
+                  ? "bg-gradient-to-br from-teal-500 to-emerald-600" : "bg-gradient-to-br from-indigo-500 to-sky-600"}`}>
+                  {sow ? <Flag size={20} aria-hidden /> : <Clock3 size={20} aria-hidden />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-base font-bold text-[color:var(--wiz-text)]">
+                    {m.title} <span className="text-xs font-semibold text-[color:var(--wiz-muted)]">({sow ? "without timesheet" : "with timesheet"})</span>
+                  </span>
+                  <span className="block text-xs text-[color:var(--wiz-muted)]">{m.sub}</span>
+                </span>
+                <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full ring-2 ${on
+                  ? sow ? "bg-teal-600 text-[#fff] ring-teal-600" : "bg-indigo-600 text-[#fff] ring-indigo-600"
+                  : "ring-[color:var(--wiz-border)]"}`}>
+                  {on ? <Check size={14} aria-hidden /> : null}
+                </span>
+              </span>
+              <ul className="mt-3 space-y-1">
+                {m.points.map((pt) => (
+                  <li key={pt} className="flex items-start gap-1.5 text-xs text-[color:var(--wiz-text)]">
+                    <Check size={13} className={`mt-0.5 shrink-0 ${sow ? "text-teal-600" : "text-indigo-600"}`} aria-hidden /> {pt}
+                  </li>
+                ))}
+              </ul>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/** Create a SOW project: its milestones, optional — the Milestones tab takes more later. */
+function MilestonesStep({ rows, setRows, error, contractValue, setContractValue, splitHow, setSplitHow }: {
+  rows: MilestoneDraft[];
+  setRows: React.Dispatch<React.SetStateAction<MilestoneDraft[]>>;
+  error?: string;
+  contractValue: string;
+  setContractValue: (v: string) => void;
+  splitHow: string;
+  setSplitHow: (v: string) => void;
+}) {
+  const setRow = (key: string, patch: Partial<MilestoneDraft>) =>
+    setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const total = draftsTotal(rows);
+  const value = num(contractValue) ?? 0;
+  const fill = () => {
+    const next = splitContract(value, splitHow);
+    if (next) setRows(next);
+  };
+  const canFill = value > 0 && !!splitContract(value, splitHow);
+  return (
+    <div className="space-y-4">
+      <WizardGroup icon={Sparkles} title="Quick fill (optional)" cols={1} accent="from-fuchsia-500 to-violet-600"
+        hint="Type the contract value and split it — equal parts, or by % like 30, 40, 30">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-[color:var(--wiz-muted)]">Contract value before GST (₹)</span>
+            <input className={`${inputCls} !w-52`} inputMode="decimal" value={contractValue} placeholder="e.g. 1200000"
+              onChange={(e) => setContractValue(e.target.value)} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-[color:var(--wiz-muted)]">Split into</span>
+            <input className={`${inputCls} !w-44`} value={splitHow} placeholder="3  or  30, 40, 30"
+              onChange={(e) => setSplitHow(e.target.value)} />
+          </label>
+          <div className="flex flex-wrap gap-1.5 pb-1">
+            {["2", "3", "4", "30, 40, 30", "50, 50"].map((o) => (
+              <button key={o} type="button" onClick={() => setSplitHow(o)}
+                className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${splitHow === o
+                  ? "bg-violet-600 text-[#fff] ring-violet-600" : "bg-[color:var(--wiz-elevated)] text-secondary ring-[color:var(--wiz-border)]"}`}>
+                {/^\d+$/.test(o) ? `${o} equal` : `${o} %`}
+              </button>
+            ))}
+          </div>
+          <button type="button" onClick={fill} disabled={!canFill}
+            className="inline-flex h-10 items-center gap-1.5 rounded-control bg-violet-600 px-3.5 text-sm font-semibold text-[#fff] hover:bg-violet-700 disabled:opacity-50">
+            <Sparkles size={14} aria-hidden /> Fill milestones
+          </button>
+        </div>
+      </WizardGroup>
+
+      <WizardGroup icon={Flag} title="Milestones" cols={1} accent="from-teal-500 to-emerald-600"
+        done={filledDrafts(rows).length > 0 && !draftsProblem(rows)}
+        hint={`${filledDrafts(rows).length} milestone${filledDrafts(rows).length === 1 ? "" : "s"} · ${rupees(total)} before GST${value > 0 && Math.abs(value - total) > 0.005 ? ` · contract ${rupees(value)}` : ""}`}>
+        <div className="space-y-2.5">
+          {rows.map((r, i) => (
+            <div key={r.key} className="grid items-start gap-2 rounded-xl border border-[color:var(--wiz-border)] bg-[color:var(--wiz-elevated)] p-3 sm:grid-cols-[2rem_minmax(0,1fr)_10rem_11rem_2rem]">
+              <span className="mt-2 grid h-7 w-7 place-items-center rounded-full bg-teal-600 text-xs font-bold text-[#fff]">{i + 1}</span>
+              <div>
+                <input className={inputCls} value={r.description} maxLength={512} aria-label={`Milestone ${i + 1} — what it is for`}
+                  placeholder="What it is for — e.g. Design sign-off" onChange={(e) => setRow(r.key, { description: e.target.value })} />
+                {!r.description && (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {MILESTONE_PICKS.slice(0, 5).map((p) => (
+                      <button key={p} type="button" onClick={() => setRow(r.key, { description: p })}
+                        className="rounded-full bg-[color:var(--wiz-bg)] px-2 py-0.5 text-[11px] text-secondary ring-1 ring-inset ring-[color:var(--wiz-border)] hover:text-primary">{p}</button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <input type="date" className={inputCls} value={r.planned_date} aria-label={`Milestone ${i + 1} — due date`}
+                onChange={(e) => setRow(r.key, { planned_date: e.target.value })} />
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-muted">₹</span>
+                <input className={`${inputCls} !pl-7 font-semibold`} inputMode="decimal" value={r.amount}
+                  aria-label={`Milestone ${i + 1} — amount before GST`} placeholder="Amount before GST"
+                  onChange={(e) => setRow(r.key, { amount: e.target.value })} />
+              </div>
+              <button type="button" aria-label={`Remove milestone ${i + 1}`} disabled={rows.length === 1}
+                onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}
+                className="mt-1.5 rounded-control p-1.5 text-muted hover:bg-rose-50 hover:text-rose-700 disabled:opacity-30 dark:hover:bg-rose-950/40">
+                <Trash2 size={15} />
+              </button>
+            </div>
+          ))}
+          <button type="button" onClick={() => setRows((rs) => [...rs, newDraft()])}
+            className="inline-flex items-center gap-1.5 rounded-control border border-dashed border-teal-400 px-3 py-2 text-sm font-semibold text-teal-700 hover:bg-teal-50 dark:text-teal-300 dark:hover:bg-teal-950/30">
+            <Plus size={14} aria-hidden /> Add milestone
+          </button>
+          {error && <p className="text-xs font-semibold text-rose-600">{error}</p>}
+          <p className="text-[11px] text-[color:var(--wiz-muted)]">
+            Leave a row blank to skip it. Finance generates each invoice from the project&rsquo;s Milestones tab and picks the PO then.
+          </p>
+        </div>
+      </WizardGroup>
+    </div>
   );
 }
