@@ -90,7 +90,30 @@ function Action({ icon: Icon, label, hint, onClick, disabled, title, tone = "neu
 }
 
 type EmpBrief = { id: number; name: string; employee_code: string | null; email: string; personal_email: string | null; is_active: boolean; user_id: number | null };
-type LinkInfo = { login: { email: string }; linked: EmpBrief | null; matches: EmpBrief[] };
+type LinkInfo = {
+  login: { email: string; full_name?: string | null };
+  linked: EmpBrief | null;
+  matches: EmpBrief[];
+  /** Same first + last name, another mailbox (30 Nov 2026). Older servers omit it. */
+  name_matches?: EmpBrief[];
+  /** Results of `?q=` (30 Nov 2026). */
+  search?: EmpBrief[];
+};
+
+/** One Employees record with its Link button (or why it cannot be linked). */
+function EmpLinkRow({ m, userId, busy, onLink }: { m: EmpBrief; userId: number; busy: boolean; onLink: (id: number) => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-subtle px-3 py-2 text-sm">
+      <span className="min-w-0 flex-1 text-primary">
+        <b>{m.name}</b>{m.employee_code ? ` · ${m.employee_code}` : ""}{m.is_active ? "" : " · inactive"}
+        <span className="block truncate text-xs text-muted">{[m.email, m.personal_email].filter(Boolean).join(" · ") || "No email on the record"}</span>
+      </span>
+      {m.user_id && m.user_id !== userId
+        ? <span className="text-xs text-muted">linked to another login</span>
+        : <button type="button" className={btnSecondary} disabled={busy} onClick={() => onLink(m.id)}><Link2 size={13} /> Link</button>}
+    </div>
+  );
+}
 
 /**
  * Which Employees record this login IS (27 Nov 2026). An employee whose login is
@@ -102,12 +125,28 @@ function EmployeeLinkCard({ userId, onChanged }: { userId: number; onChanged: (m
   const [info, setInfo] = useState<LinkInfo | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState<EmpBrief[] | null>(null);
   const load = useCallback(async () => {
     setError("");
     try { const r = await crmGet<LinkInfo>(`/api/users/${userId}/employee-link`); setInfo(r.data); }
     catch (e) { setError((e as Error).message); }
   }, [userId]);
   useEffect(() => { void load(); }, [load]);
+  // Find any record by name / Emp ID / email — the record HR made may carry
+  // another mailbox than the login (30 Nov 2026).
+  useEffect(() => {
+    const term = q.trim();
+    if (term.length < 2) { setFound(null); return; }
+    const t = window.setTimeout(async () => {
+      try {
+        const r = await crmGet<LinkInfo>(`/api/users/${userId}/employee-link?q=${encodeURIComponent(term)}`);
+        setFound(r.data.search ?? []);
+      } catch (e) { setError((e as Error).message); }
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [q, userId]);
+  const link = (id: number) => void act(() => crmPost(`/api/users/${userId}/employee-link`, { employee_id: id }));
   const act = async (fn: () => Promise<{ message?: string }>) => {
     setBusy(true); setError("");
     try { const r = await fn(); onChanged(r.message || "Saved"); await load(); }
@@ -140,15 +179,24 @@ function EmployeeLinkCard({ userId, onChanged }: { userId: number; onChanged: (m
           {info.matches.length > 0 && (
             <div className="space-y-1.5">
               <span className="block text-xs font-semibold text-secondary">Records with this login's email</span>
-              {info.matches.map((m) => (
-                <div key={m.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-subtle px-3 py-2 text-sm">
-                  <span className="min-w-0 flex-1 text-primary"><b>{m.name}</b>{m.employee_code ? ` · ${m.employee_code}` : ""}<span className="block text-xs text-muted">{m.email}</span></span>
-                  {m.user_id && m.user_id !== userId
-                    ? <span className="text-xs text-muted">linked to another login</span>
-                    : <button type="button" className={btnSecondary} disabled={busy}
-                        onClick={() => void act(() => crmPost(`/api/users/${userId}/employee-link`, { employee_id: m.id }))}><Link2 size={13} /> Link</button>}
-                </div>
-              ))}
+              {info.matches.map((m) => <EmpLinkRow key={m.id} m={m} userId={userId} busy={busy} onLink={link} />)}
+            </div>
+          )}
+          {!info.linked && (info.name_matches?.length ?? 0) > 0 && (
+            <div className="space-y-1.5">
+              <span className="block text-xs font-semibold text-secondary">Same name, another email — is this them?</span>
+              {info.name_matches!.map((m) => <EmpLinkRow key={m.id} m={m} userId={userId} busy={busy} onLink={link} />)}
+            </div>
+          )}
+          {!info.linked && (
+            <div className="space-y-1.5">
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-secondary">Find their Employees record</span>
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, Emp ID or email"
+                  className="w-full rounded-lg border border-subtle bg-surface-1 px-3 py-1.5 text-sm text-primary outline-none focus:border-brand-500" />
+              </label>
+              {found && found.length === 0 && <p className="text-xs text-muted">No Employees record matches “{q.trim()}”.</p>}
+              {found?.map((m) => <EmpLinkRow key={m.id} m={m} userId={userId} busy={busy} onLink={link} />)}
             </div>
           )}
           {!info.linked && (

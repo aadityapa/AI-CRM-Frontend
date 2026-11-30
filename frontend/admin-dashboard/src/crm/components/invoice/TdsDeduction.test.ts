@@ -12,10 +12,12 @@ describe("TDS from the amount received", () => {
     expect(s.problem).toBe("");
   });
 
-  it("refuses nothing typed, the full balance and a part payment", () => {
+  it("refuses only nothing typed and the full balance — any other amount is accepted", () => {
     expect(receivedSplit(inv, null).problem).toMatch(/Type the amount/);
     expect(receivedSplit(inv, 236500).problem).toMatch(/No TDS/);
-    expect(receivedSplit(inv, 118250).problem).toMatch(/part payment/);
+    const big = receivedSplit(inv, 36076.32);
+    expect(big.problem).toBe("");
+    expect(big.amount).toBe(200423.68);
   });
 
   it("sends the received amount, not a rate, and words it everywhere", () => {

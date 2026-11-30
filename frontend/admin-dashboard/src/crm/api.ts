@@ -49,8 +49,25 @@ function humanizeMsg(msg: string): string {
   return msg;
 }
 
+/**
+ * The bare FastAPI answer for a route the server does not have (30 Nov 2026).
+ * It only reaches a screen when the dashboard is newer than the backend — the
+ * backend was not restarted / deployed after an update — so say that instead
+ * of "Not Found".
+ */
+export const ROUTE_MISSING_MESSAGE =
+  "This screen needs a newer server — the backend has not been restarted or updated since this feature "
+  + "was added. Restart the backend (or deploy the latest backend) and try again.";
+
+export function isRouteMissing(body: unknown, status: number): boolean {
+  if (status !== 404 || !body || typeof body !== "object") return false;
+  const b = body as Record<string, unknown>;
+  return b.detail === "Not Found" && b.success === undefined;
+}
+
 /** Turn FastAPI/CRM error bodies into a single human-readable string. */
 function formatApiError(body: unknown, status: number): string {
+  if (isRouteMissing(body, status)) return ROUTE_MISSING_MESSAGE;
   if (typeof body === "string" && body.trim()) return body;
   if (!body || typeof body !== "object") return `Request failed (${status})`;
   const b = body as Record<string, unknown>;

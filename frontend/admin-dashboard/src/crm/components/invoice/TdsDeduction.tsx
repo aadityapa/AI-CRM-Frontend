@@ -51,7 +51,6 @@ export function receivedSplit(inv: Pick<TdsInvoice, "sub_total" | "balance_amoun
   let problem = "";
   if (got == null || got <= 0) problem = "Type the amount the customer paid for this invoice";
   else if (got >= balance) problem = "That pays the whole open balance — nothing was withheld, choose No TDS";
-  else if (pct != null && pct > MAX_TDS_RATE) problem = `₹${amount.toLocaleString("en-IN")} left is ${pct}% of the value before GST — that looks like a part payment, not TDS`;
   return { received: got, amount, pct, problem };
 }
 
@@ -266,19 +265,12 @@ export function TdsDeductionModal({
 
                 {byReceived ? (
                   <div className="space-y-2">
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <label className="block">
-                        <span className="mb-1 block text-xs font-semibold text-secondary">Amount received from {customerName || "the customer"} for {num} (₹) *</span>
-                        <input type="text" inputMode="decimal" autoComplete="off" className={`${inputCls} text-lg font-bold tabular-nums`}
-                          value={receivedText} placeholder={`less than ${inr(balance)}`}
-                          onChange={(e) => setReceivedText(e.target.value)} aria-label="Amount received for this invoice" />
-                      </label>
-                      <label className="block">
-                        <span className="mb-1 block text-xs font-semibold text-secondary">Section (optional)</span>
-                        <input className={`${inputCls} font-mono uppercase`} value={section} maxLength={16}
-                          placeholder="194J / 194C" onChange={(e) => setSection(e.target.value.toUpperCase())} />
-                      </label>
-                    </div>
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-semibold text-secondary">Amount received from {customerName || "the customer"} for {num} (₹) *</span>
+                      <input type="text" inputMode="decimal" autoComplete="off" className={`${inputCls} text-lg font-bold tabular-nums`}
+                        value={receivedText} placeholder={`less than ${inr(balance)}`}
+                        onChange={(e) => setReceivedText(e.target.value)} aria-label="Amount received for this invoice" />
+                    </label>
                     <div className="flex flex-wrap gap-1.5" role="group" aria-label="Fill the amount received">
                       {[10, 2].map((p) => {
                         const v = round2(balance - round2((Number(invoice.sub_total || 0) * p) / 100));
