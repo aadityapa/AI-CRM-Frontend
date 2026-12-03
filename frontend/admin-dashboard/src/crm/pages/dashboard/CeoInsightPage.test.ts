@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterRows, formatValue, insightLink, rowHas, sortRows, toCsv } from "./CeoInsightPage";
+import { filterRows, formatValue, insightLink, rowHas, scopedSegments, sortRows, toCsv } from "./CeoInsightPage";
 
 describe("CEO drill-down helpers", () => {
   it("builds the tile link with the dashboard's period and scope", () => {
@@ -58,5 +58,26 @@ describe("a month of the money chart opens its invoices (7 Nov 2026)", () => {
     const p = moneyMonthFocus("2026-04", "predicted", chart, rows);
     expect(p.where).toBeNull();
     expect(moneyMonthFocus("2026-04", null, chart, rows).label).toBe("Apr 26");
+  });
+});
+
+describe("scopedSegments", () => {
+  const segs = [
+    { key: "paid", label: "Paid", tone: "success" as const, count: 140, amount: 999, amount_key: "revenue_inc" },
+    { key: "unpaid", label: "Unpaid", tone: "warning" as const, count: 83, amount: 888, amount_key: "revenue_inc" },
+  ];
+  const rows = [
+    { segment: "paid", revenue_inc: 100, month_key: "2026-04" },
+    { segment: "paid", revenue_inc: 50.5, month_key: "2026-04" },
+    { segment: "unpaid", revenue_inc: 10, month_key: "2026-05" },
+  ];
+  it("recounts the chips over the month the table is narrowed to", () => {
+    const april = filterRows(rows, [], "", null, "2026-04");
+    const out = scopedSegments(segs, april, true);
+    expect(out.all).toBe(2);
+    expect(out.segments.map((s) => [s.key, s.count, s.amount])).toEqual([["paid", 2, 150.5], ["unpaid", 0, 0]]);
+  });
+  it("keeps the server's counts when nothing narrows the table", () => {
+    expect(scopedSegments(segs, rows, false).segments).toBe(segs);
   });
 });

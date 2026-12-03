@@ -36,7 +36,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Clock, FileImage, Link2, Lock, MapPin, Pencil, Percent, Plus, Trash2, Upload, Wallet, X } from "lucide-react";
 import {
-  DEFAULT_SECTIONS, TdsChip, TdsDeductionModal, TdsDetailModal, netDue, tdsChipText, tdsPayload,
+  DEFAULT_SECTIONS, TdsChip, TdsDeductionModal, TdsDetailModal, locksCash, netDue, sendsTds, tdsChipText, tdsPayload,
   type TdsChoice, type TdsInfo, type TdsSection,
 } from "../components/invoice/TdsDeduction";
 import { DialogActions, DialogFailure, DialogHero, DialogSection } from "../components/dialogKit";
@@ -746,7 +746,7 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
   const amt = Math.max(0, Math.round((gross - prior) * 100) / 100);
   /** What the customer owes in money on an invoice once its TDS is taken off. */
   const tdsFor = (id: number) => tdsMap[id]?.amount ?? 0;
-  const dueFor = (o: InvoiceOption) => netDue(o.balance_amount, tdsFor(o.id));
+  const dueFor = (o: InvoiceOption) => (tdsMap[o.id]?.base === "part" || tdsMap[o.id]?.base === "full" ? Number(tdsMap[o.id]?.received ?? 0) : netDue(o.balance_amount, tdsFor(o.id)));
   // Preview the allocation so Finance sees where the money goes: typed amounts
   // first, the rest oldest first — the server's `plan_mapping`.
   const preview = useMemo(() => {
@@ -774,11 +774,11 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
     setTdsAsk(o);
   };
   const answerTds = (o: InvoiceOption, choice: TdsChoice | null) => {
-    const wasReceived = tdsMap[o.id]?.base === "received";
+    const wasReceived = locksCash(tdsMap[o.id]);
     setTdsMap((m) => ({ ...m, [o.id]: choice }));
     // "Amount received" (30 Nov 2026): that amount is the cash on this invoice.
-    if (choice?.base === "received" && choice.received != null) {
-      setTyped((m) => ({ ...m, [o.id]: choice.received!.toFixed(2) }));
+    if (locksCash(choice) && choice!.received != null) {
+      setTyped((m) => ({ ...m, [o.id]: choice!.received!.toFixed(2) }));
     } else if (wasReceived) {
       setTyped((m) => { const n = { ...m }; delete n[o.id]; return n; });
     }
@@ -802,7 +802,7 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
         items: branchOptions.filter((o) => selected.has(o.id)).map((o) => ({
           invoice_id: o.id, amount: typed[o.id] != null && typed[o.id] !== "" ? Number(typed[o.id]) : null })),
         proof_url: proof?.url || null, proof_name: proof?.name || null,
-        tds: [...selected].filter((id) => tdsMap[id]).map((id) => ({ invoice_id: id, ...tdsPayload(tdsMap[id]!) })),
+        tds: [...selected].filter((id) => sendsTds(tdsMap[id])).map((id) => ({ invoice_id: id, ...tdsPayload(tdsMap[id]!) })),
       });
       onSaved(res.message || "Received amount recorded");
     } catch (e: any) {
@@ -1046,9 +1046,9 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
                                 className="h-7 w-28 rounded-control border border-subtle bg-surface-1 px-2 text-right text-xs tabular-nums text-primary"
                                 value={typed[o.id] ?? ""} placeholder={String(take || 0)}
                                 aria-label={`Amount on ${o.invoice_number}`}
-                                readOnly={tdsMap[o.id]?.base === "received"}
-                                title={tdsMap[o.id]?.base === "received"
-                                  ? "Set by the TDS step (amount received) — press Change to edit it"
+                                readOnly={locksCash(tdsMap[o.id])}
+                                title={locksCash(tdsMap[o.id])
+                                  ? "Set by the TDS step (amount received / part payment) — press Change to edit it"
                                   : "Less than the balance? Type what goes on this invoice — the rest stays due (settle it later if it will not come)"}
                                 onChange={(e) => setTyped((m) => ({ ...m, [o.id]: e.target.value }))} />
                             </label>
@@ -1132,6 +1132,8 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
           defaultRate={defaultRate}
           sections={sections}
           customerName={preset?.customerName || customerName}
+          available={amt > 0 ? Math.max(0, Math.round((amt - preview.rows.filter((r) => r.id !== tdsAsk.id)
+            .reduce((t, r) => t + r.take, 0)) * 100) / 100) : undefined}
           onClose={() => setTdsAsk(null)}
           onSave={(choice) => answerTds(tdsAsk, choice)} />
       )}

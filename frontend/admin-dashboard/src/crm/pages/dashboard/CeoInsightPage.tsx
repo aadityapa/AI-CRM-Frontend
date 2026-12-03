@@ -102,7 +102,9 @@ type Chart = { key: string; title: string; subtitle?: string | null; rows: Recor
   layout: "horizontal" | "vertical"; format: InsightFormat; x_key: string;
   /** 7 Nov 2026 — "money": the dashboard's "How the year unfolded" (MoneyStoryChart). */
   kind?: "money" };
-type Segment = { key: string; label: string; tone: InsightTone; count: number; amount: number | null };
+type Segment = { key: string; label: string; tone: InsightTone; count: number; amount: number | null;
+  /** 2 Dec 2026 — the row field the chip's amount sums (recounted over a narrowed table). */
+  amount_key?: string | null };
 export type InsightColumn = { key: string; label: string; format: InsightFormat; link?: string; align?: string;
   /** Off until ticked in the column chooser (7 Nov 2026). */
   hidden?: boolean };
@@ -165,6 +167,23 @@ export function rowHas(r: Row, field: string): boolean {
   if (v === null || v === undefined || v === "" || v === false) return false;
   const n = Number(v);
   return Number.isFinite(n) ? n !== 0 : true;
+}
+
+/** The status chips counted over the rows the table is narrowed to (a clicked month
+ *  bar or tile — 2 Dec 2026). With no narrowing the server's own counts stand; an
+ *  older server with no `amount_key` keeps the count but drops the amount. PURE. */
+export function scopedSegments(segments: Segment[], rows: Row[], narrowed: boolean): { segments: Segment[]; all: number } {
+  if (!narrowed) return { segments, all: rows.length };
+  return {
+    all: rows.length,
+    segments: segments.map((s) => {
+      const hit = rows.filter((r) => String(r.segment ?? "") === s.key);
+      const amount = s.amount_key
+        ? Math.round(hit.reduce((a, r) => a + (Number(r[s.amount_key!]) || 0), 0) * 100) / 100
+        : null;
+      return { ...s, count: hit.length, amount };
+    }),
+  };
 }
 
 /** Rows of a table narrowed by the chosen chips, a clicked tile's field and the search text. */
@@ -543,6 +562,9 @@ function TablePanel({ t, segments, segs, onSeg, onAll, toneOfSeg, fileStem, focu
   }, [focus?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
   const month = focus?.month ?? null;
   const rows = useMemo(() => sortRows(filterRows(t.rows, segs, search, where, month), sort.key, sort.dir), [t.rows, segs, search, where, month, sort]);
+  // The chips count what the month bar / tile narrowed the table to, not the whole period.
+  const chips = useMemo(() => scopedSegments(segments, filterRows(t.rows, [], "", where, month), Boolean(where || month)),
+    [segments, t.rows, where, month]);
   useEffect(() => setShown(PAGE), [segs, search, sort, where, month]);
   // 7 Nov 2026 — the column chooser: columns the server marks `hidden` start off; the
   // reader's choice is remembered per page + table (a convenience — try/catch).
@@ -602,9 +624,9 @@ function TablePanel({ t, segments, segs, onSeg, onAll, toneOfSeg, fileStem, focu
         <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Filter by status">
           <button type="button" onClick={onAll} aria-pressed={segs.length === 0 && !where}
             className={`rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset ${segs.length === 0 && !where ? "bg-brand-600 text-white ring-brand-600" : "bg-surface-1 text-secondary ring-subtle hover:bg-surface-2"}`}>
-            All · {num(t.rows.length)}
+            All · {num(chips.all)}
           </button>
-          {segments.map((s) => {
+          {chips.segments.map((s) => {
             const on = segs.includes(s.key);
             return (
               <button key={s.key} type="button" onClick={() => onSeg(s.key)} aria-pressed={on} disabled={s.count === 0 && !on}

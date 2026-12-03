@@ -20,7 +20,7 @@ import {
   Check, Clock, Link2, Lock, MapPin, Pencil, Percent, Trash2, Undo2, Wallet, Wand2,
 } from "lucide-react";
 import {
-  DEFAULT_SECTIONS, TdsChip, TdsDeductionModal, netDue, tdsChipText, tdsPayload,
+  DEFAULT_SECTIONS, TdsChip, TdsDeductionModal, locksCash, netDue, sendsTds, tdsChipText, tdsPayload,
   type TdsChoice, type TdsInfo, type TdsSection,
 } from "../../components/invoice/TdsDeduction";
 import { DialogActions, DialogFailure, DialogHero, DialogSection } from "../../components/dialogKit";
@@ -554,7 +554,7 @@ export function MapInvoicesModal({ receipt, onClose, onSaved }: {
         move_receipt: flags.move_receipt,
         other_branches: flags.other_branches,
         items: ordered.map((id) => ({ invoice_id: id, amount: plan.take[id] > 0 ? plan.take[id] : null })),
-        tds: ordered.filter((id) => tdsMap[id]).map((id) => ({ invoice_id: id, ...tdsPayload(tdsMap[id]!) })),
+        tds: ordered.filter((id) => sendsTds(tdsMap[id])).map((id) => ({ invoice_id: id, ...tdsPayload(tdsMap[id]!) })),
       });
       onSaved(res.message || "Invoices mapped", res.data as Receipt);
     } catch (e: any) {
@@ -698,8 +698,8 @@ export function MapInvoicesModal({ receipt, onClose, onSaved }: {
                                   <input type="number" min={0} step="0.01" aria-label={`Amount on ${o.invoice_number}`}
                                     className={`${inputCls} !h-8 !w-32 text-right text-sm font-bold tabular-nums`}
                                     value={typed[o.id] ?? String(plan.take[o.id] ?? 0)}
-                                    readOnly={tdsMap[o.id]?.base === "received"}
-                                    title={tdsMap[o.id]?.base === "received" ? "Set by the TDS step (amount received) — press Change to edit it" : undefined}
+                                    readOnly={locksCash(tdsMap[o.id])}
+                                    title={locksCash(tdsMap[o.id]) ? "Set by the TDS step (amount received / part payment) — press Change to edit it" : undefined}
                                     onChange={(e) => setTyped((t) => ({ ...t, [o.id]: e.target.value }))} />
                                 </label>
                               ) : null}
@@ -770,14 +770,16 @@ export function MapInvoicesModal({ receipt, onClose, onSaved }: {
       {tdsAsk && (
         <TdsDeductionModal invoice={tdsAsk} initial={tdsMap[tdsAsk.id]} defaultRate={defaultRate} sections={sections}
           customerName={receipt.customer_name}
+          available={Math.max(0, Math.round((available - ordered.filter((id) => id !== tdsAsk.id)
+            .reduce((t, id) => t + (plan.take[id] || 0), 0)) * 100) / 100)}
           onClose={() => setTdsAsk(null)}
           onSave={(choice) => {
             const o = tdsAsk;
-            const wasReceived = tdsMap[o.id]?.base === "received";
+            const wasReceived = locksCash(tdsMap[o.id]);
             setTdsMap((m) => ({ ...m, [o.id]: choice }));
             // "Amount received" (30 Nov 2026) is the cash on this invoice.
-            if (choice?.base === "received" && choice.received != null) {
-              setTyped((t) => ({ ...t, [o.id]: choice.received!.toFixed(2) }));
+            if (locksCash(choice) && choice!.received != null) {
+              setTyped((t) => ({ ...t, [o.id]: choice!.received!.toFixed(2) }));
             } else if (wasReceived) {
               setTyped((t) => { const n = { ...t }; delete n[o.id]; return n; });
             }

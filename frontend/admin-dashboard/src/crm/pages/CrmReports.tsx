@@ -12,7 +12,6 @@ import { authFetch } from "../../api/client";
 import { qs, crmGet } from "../api";
 import { useHasRole, useMe } from "../CrmApp";
 import { crmTabVisibleFromMe, useSubTabs } from "../useAccess";
-import { FinanceReportsPage } from "./FinanceReports";
 import { RevenueReport } from "./reports/RevenueReport";
 import { CustomerLedgerReport } from "./reports/CustomerLedgerReport";
 import { RecruiterProductivity } from "./reports/RecruiterProductivity";
@@ -33,10 +32,8 @@ const TABS = [
   { key: "productivity", label: "Recruiter Productivity" },
 ];
 
-/* Financial Reports lives INSIDE Reports since Aug 2026 (no standalone
-   sidebar page) — the tab appears only for Admin/Finance/Sales_Head,
-   mirroring the old sidebar entry's role rules + Access Templates. */
-const FINANCIAL_TAB = { key: "financial", label: "Financial Reports" };
+/* Financial Reports was removed from Reports on 2 Dec 2026 (user ask). Its
+   permission still opens the Customer Ledger (`showFinancial` below). */
 
 /* CEO Revenue (Sep 2026) — the dashboard "Revenue this month" tile deep-links
    here via `?tab=revenue`. The card is built in the page (it also holds the
@@ -199,7 +196,6 @@ export function CrmReportsPage() {
   const showLedger = ledgerRoleOk && (sub.allowed("customer_ledger", true) || showFinancial);
   const tabs = [
     ...TABS.filter((t) => sub.allowed(t.key)),
-    ...(showFinancial ? [FINANCIAL_TAB] : []),
     ...(showRevenue ? [{ key: "revenue", label: "Revenue" }] : []),
     ...(showLedger ? [LEDGER_TAB] : []),
     ...(showInvoiceSummary ? [INVOICE_SUMMARY_TAB] : []),
@@ -448,8 +444,6 @@ export function CrmReportsPage() {
         showLedger && <CustomerLedgerReport />
       ) : tab === "productivity" ? (
         <RecruiterProductivity />
-      ) : tab === "financial" ? (
-        showFinancial && <FinanceReportsPage embedded />
       ) : error ? (
         <ErrorBox error={error} onRetry={() => setTick((t) => t + 1)} />
       ) : (

@@ -45,6 +45,8 @@ export type InvoiceOption = {
   payment_status: string;
   /** 16 Oct 2026 — the TDS base (value before GST), GST, and any TDS already on record. */
   sub_total: number; tax_amount: number; tds_deducted?: number; tds?: TdsInfo | null;
+  /** 30 Nov 2026 (0168) — GST already paid in cash and a settlement, for the part-payment split. */
+  gst_paid?: number | null; settled_adjustment?: number | null;
   /** 8 Oct 2026 — why money cannot go on it yet (customer approval / IRN); null = open. */
   payment_block?: string | null;
   /** 16 Oct 2026 — the branch it belongs to and the month it bills. */

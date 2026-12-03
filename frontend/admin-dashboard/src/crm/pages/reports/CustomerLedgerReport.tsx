@@ -126,14 +126,6 @@ export function shiftAnchor(anchor: string, mode: PeriodMode, dir: 1 | -1): stri
 export const money = (n: number | null | undefined, dash = "—") =>
   n == null ? dash : n === 0 ? "0.00" : n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const STATUS_TONE: Record<string, string> = {
-  overdue: "bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-200",
-  due_soon: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200",
-  not_due: "bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200",
-  paid_tds_pending: "bg-lime-100 text-lime-800 dark:bg-lime-900/40 dark:text-lime-200",
-  paid: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200",
-};
-
 /* ------------------------------------------------------------------ page */
 
 export function CustomerLedgerReport() {
@@ -380,12 +372,12 @@ export function CustomerLedgerReport() {
         </div>
         {loading && !report ? <div className="p-6 text-sm text-muted">Loading the ledger…</div> : report && (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1360px] text-xs">
+            <table className="w-full min-w-[1080px] text-xs">
               <thead className="sticky top-0 z-[1] bg-[#1e3a8a] text-[#fff]">
                 <tr>
-                  <Th>Invoice Date</Th><Th>Invoice No.</Th><Th>Customer · branch</Th><Th>Project · employee</Th><Th>Work month</Th>
+                  <Th>Invoice Date</Th><Th>Invoice No.</Th><Th>Employee</Th><Th>Work month</Th>
                   <Th right>Basic</Th><Th right>CGST</Th><Th right>SGST</Th><Th right>IGST</Th><Th right>Grand Total</Th>
-                  <Th right>Received</Th><Th right>TDS</Th><Th right>Balance</Th><Th>Due · status</Th>
+                  <Th right>Received</Th><Th right>TDS</Th><Th right>Balance</Th>
                 </tr>
               </thead>
               <tbody>
@@ -399,16 +391,16 @@ export function CustomerLedgerReport() {
                   );
                 }) : report.rows.map((r) => <Row key={r.invoice_id} r={r} />)}
                 {report.total === 0 && (
-                  <tr><td colSpan={14} className="p-8 text-center text-sm text-muted">No invoice matches — widen the period or clear a filter.</td></tr>
+                  <tr><td colSpan={12} className="p-8 text-center text-sm text-muted">No invoice matches — widen the period or clear a filter.</td></tr>
                 )}
               </tbody>
               {report.total > 0 && (
                 <tfoot className="border-t-2 border-subtle bg-surface-2 font-bold text-primary">
                   <tr>
-                    <td className="px-3 py-2" colSpan={5}>Total · {t!.invoices} invoices{report.opening.balance ? ` · opening ${money(report.opening.balance)}` : ""}</td>
+                    <td className="px-3 py-2" colSpan={4}>Total · {t!.invoices} invoices{report.opening.balance ? ` · opening ${money(report.opening.balance)}` : ""}</td>
                     <Td right>{money(t!.basic)}</Td><Td right>{money(t!.cgst)}</Td><Td right>{money(t!.sgst)}</Td><Td right>{money(t!.igst)}</Td>
                     <Td right>{money(t!.grand_total)}</Td><Td right>{money(t!.received)}</Td><Td right>{money(t!.tds_deducted)}</Td>
-                    <Td right>{money(t!.balance)}</Td><td className="px-3 py-2">closing {money(report.closing_balance)}</td>
+                    <Td right>{money(t!.balance)}<span className="block text-[10px] font-normal text-muted">closing {money(report.closing_balance)}</span></Td>
                   </tr>
                 </tfoot>
               )}
@@ -449,8 +441,7 @@ function Row({ r }: { r: LedgerRow }) {
       <Td>{fmtDateShort(r.invoice_date)}</Td>
       <Td><CrmLink to={`invoices/${r.invoice_id}`} className="font-semibold text-brand-600 hover:underline">{r.invoice_number}</CrmLink>
         {r.proforma_number && <span className="block text-[10px] text-muted">{r.proforma_number}</span>}</Td>
-      <Td><span className="font-medium text-primary">{r.customer || "—"}</span>{r.branch && <span className="block text-[10px] text-muted">{r.branch}</span>}</Td>
-      <Td>{r.project || "—"}{r.employee && <span className="block text-[10px] text-muted">{r.employee}</span>}</Td>
+      <Td>{r.employee || "—"}{r.po_number && <span className="block text-[10px] text-muted">PO {r.po_number}</span>}</Td>
       <Td>{r.month_label || "—"}{r.period_label && <span className="block text-[10px] text-muted">{r.period_label}</span>}</Td>
       <Td right>{money(r.basic)}</Td>
       <Td right className="text-secondary">{money(r.cgst, "")}</Td>
@@ -460,8 +451,6 @@ function Row({ r }: { r: LedgerRow }) {
       <Td right className={r.received ? "text-emerald-700 dark:text-emerald-300" : "text-muted"}>{money(r.received)}{r.received_on && <span className="block text-[10px] font-normal text-muted">{fmtDateShort(r.received_on)}</span>}</Td>
       <Td right className={r.tds_pending ? "text-amber-700 dark:text-amber-300" : "text-secondary"}>{money(r.tds_deducted)}{r.tds_deducted > 0 && <span className="block text-[10px] font-normal text-muted">{r.tds_pending > 0 ? `${money(r.tds_pending)} pending` : "received"}{r.tds_rate != null ? ` · ${r.tds_rate}%` : ""}</span>}</Td>
       <Td right className={r.balance > 0 ? "font-semibold text-rose-700 dark:text-rose-300" : "text-muted"}>{money(r.balance)}{r.adjusted > 0 && <span className="block text-[10px] font-normal text-muted">{money(r.adjusted)} adjusted</span>}</Td>
-      <Td><span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${STATUS_TONE[r.status_key] || "bg-surface-2 text-secondary"}`}>{r.status_label}{r.days_late > 0 ? ` · ${r.days_late} d` : ""}</span>
-        <span className="block text-[10px] text-muted">due {fmtDateShort(r.due_date)}{r.irn ? " · IRN" : ""}</span></Td>
     </tr>
   );
 }
@@ -470,7 +459,7 @@ function GroupRows({ label, totals, open, onToggle, children }: { label: string;
   return (
     <>
       <tr className="border-t border-subtle bg-surface-2 font-semibold text-primary">
-        <td className="px-3 py-2" colSpan={5}>
+        <td className="px-3 py-2" colSpan={4}>
           <button type="button" onClick={onToggle} className="inline-flex items-center gap-1.5 hover:underline" aria-expanded={open}>
             {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}{label}
             <span className="font-normal text-muted">· {totals.invoices} invoice{totals.invoices === 1 ? "" : "s"}</span>
@@ -479,7 +468,6 @@ function GroupRows({ label, totals, open, onToggle, children }: { label: string;
         <Td right>{money(totals.basic)}</Td><Td right>{money(totals.cgst)}</Td><Td right>{money(totals.sgst)}</Td><Td right>{money(totals.igst)}</Td>
         <Td right>{money(totals.grand_total)}</Td><Td right>{money(totals.received)}</Td><Td right>{money(totals.tds_deducted)}</Td>
         <Td right className={totals.balance > 0 ? "text-rose-700 dark:text-rose-300" : ""}>{money(totals.balance)}</Td>
-        <Td>{totals.overdue ? <span className="text-rose-700 dark:text-rose-300">{totals.overdue} overdue</span> : <span className="text-muted">—</span>}</Td>
       </tr>
       {children}
     </>

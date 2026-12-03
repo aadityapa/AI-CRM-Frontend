@@ -44,6 +44,7 @@ import { RecordPaymentDialog } from "../components/invoice/RecordPaymentDialog";
 import { BulkSettleDialog, SettleInFullDialog } from "../components/invoice/SettleInFull";
 import { AmountCorrectionNote, CorrectAmountsDialog, UndoAmountsDialog } from "../components/invoice/CorrectAmounts";
 import { TdsChip, TdsDeductionModal, TdsDetailModal, tdsBasisText, tdsStatusLabel, type TdsInfo } from "../components/invoice/TdsDeduction";
+import { MoneyPartsCard, paymentSplitText, type MoneyParts } from "../components/invoice/MoneyParts";
 import { useChangeEffect, usePageTab, useSessionState } from "../lib/pageState";
 import { WorkMonth } from "../components/WorkMonth";
 import { EInvoiceRegister } from "../components/invoice/EInvoiceRegister";
@@ -3255,6 +3256,13 @@ export function InvoiceDetailPage() {
   const paymentCols: Column<any>[] = [
     { key: "payment_date", label: "Date", render: (r) => fmtDate(r.payment_date) },
     { key: "amount", label: "Amount", render: (r) => inr(r.amount) },
+    {
+      key: "_paid_for", label: "Paid for",
+      render: (r) => {
+        const t = paymentSplitText(r);
+        return t ? <span className="whitespace-nowrap text-xs text-secondary">{t}</span> : <span className="text-xs text-muted">—</span>;
+      },
+    },
     { key: "payment_mode", label: "Mode", render: (r) => r.payment_mode || "—" },
     { key: "reference_number", label: "Reference", render: (r) => r.reference_number || "—" },
     { key: "notes", label: "Notes", render: (r) => r.notes || "—" },
@@ -3519,6 +3527,12 @@ export function InvoiceDetailPage() {
       {!isProforma && (
         <InvoiceRevisionsCard invoiceId={inv.id} meId={me.id} refreshKey={revKey}
           onChanged={load} notify={(m, k) => showToast(m, k)} />
+      )}
+
+      {!isProforma && inv.money_parts && (
+        <Card title="Value before GST and GST — received and due">
+          <MoneyPartsCard parts={inv.money_parts as MoneyParts} tdsBooked={Number(inv.tds_deducted || 0)} />
+        </Card>
       )}
 
       <Card title="Payment History">
