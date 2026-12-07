@@ -23,6 +23,7 @@ import { ResumeEditor } from "../components/resume/ResumeEditor";
 import {
   EmployeeHome, MyApplications, MyInterviewReports, MyTraining, OpenPositions,
 } from "../components/workspace/EmployeePortal";
+import { MyLearning } from "../components/training/LearningParts";
 import { ReferFriend } from "../components/workspace/EmployeeHistory";
 import { MyHistory } from "../components/workspace/CareerJourney";
 import {
@@ -120,7 +121,7 @@ export function MyWorkspacePage({ initialTab }: { initialTab?: Sec } = {}) {
       {sec === "opportunities" && <OpenPositions toast={toast} resumePercent={data.resume.percent} goResume={() => setSec("resume")} />}
       {sec === "applications" && <MyApplications go={(k) => setSec(k as Sec)} />}
       {sec === "interviews" && <MyInterviewReports />}
-      {sec === "training" && <MyTraining />}
+      {sec === "training" && <div className="space-y-5"><MyLearning toast={toast} /><MyTraining hideEmpty /></div>}
       {sec === "today" && <TodaySection data={data} meta={meta} toast={toast} reload={load} />}
       {sec === "tasks" && <TasksSection tasks={data.tasks} toast={toast} reload={load} />}
       {sec === "resume" && <ResumeEditor base="/api/my-workspace/resume" canEdit toast={toast} title="My resume" onSaved={() => void load()} />}

@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, Armchair, Bot, Briefcase, CalendarClock, ClipboardList, Coffee, FileText, FolderInput, GraduationCap,
+  AlertTriangle, Armchair, Bot, Briefcase, CalendarClock, ClipboardCheck, ClipboardList, Coffee, FileText, FolderInput, GraduationCap,
   History, KeyRound, Layers, ListTodo, Mail, MapPin, NotebookPen, Phone, Plus, RefreshCw, RotateCcw, Search, Sparkles,
   Share2, UserMinus, UserRound, UsersRound,
 } from "lucide-react";
@@ -41,9 +41,12 @@ import { usePageTab, useSessionState } from "../lib/pageState";
 import { BenchInsightsView, ShareResumeDialog } from "../components/bench/BenchInsights";
 import { PlanDialog, TrainingChip, TrainingInterviewDialog, type TrainingPlan, type TrainingRef } from "../components/training/TrainingParts";
 import { TrainingPlansView } from "./Training";
+import { CourseLibraryView } from "./TrainingLibrary";
+import { LearningProgressPanel } from "../components/training/LearningParts";
+import { TestResultsPanel } from "../components/training/TestResults";
 import { fmtDateShort, fmtDateTime12 } from "../../lib/datetime";
 
-type View = "bench" | "deployed" | "groups" | "insights" | "training";
+type View = "bench" | "deployed" | "groups" | "insights" | "training" | "courses";
 const LIST_VIEWS: View[] = ["bench", "deployed", "groups"];
 type Counts = {
   bench: number; deployed: number; bench_not_logged_today: number; resume_incomplete: number;
@@ -85,7 +88,7 @@ function ResumeBar({ pct }: { pct: number | null }) {
 export function BenchDeskPage() {
   // Each view is a sub-tab a role can switch off in Access Control (25 Nov 2026).
   const benchSub = useSubTabs("bench");
-  const allowedViews = (["bench", "deployed", "groups", "insights", "training"] as View[]).filter((k) => benchSub.allowed(k));
+  const allowedViews = (["bench", "deployed", "groups", "insights", "training", "courses"] as View[]).filter((k) => benchSub.allowed(k));
   const [view, setView] = usePageTab<View>("tab", allowedViews[0] || "bench", allowedViews.length ? allowedViews : ["bench"]);
   const isList = LIST_VIEWS.includes(view);
   const [search, setSearch] = useSessionState("bench.search", "");
@@ -155,7 +158,8 @@ export function BenchDeskPage() {
                    { key: "deployed", label: `Deployed${counts ? ` · ${counts.deployed}` : ""}` },
                    { key: "groups", label: `Groups${counts?.grouped != null ? ` · ${counts.grouped}` : ""}` },
                    { key: "insights", label: "Insights · cost, roll-offs, skill gap" },
-                   { key: "training", label: "Training" }].filter((t) => allowedViews.includes(t.key as View))} />
+                   { key: "training", label: "Training plans" },
+                   { key: "courses", label: "Courses · OneDrive library" }].filter((t) => allowedViews.includes(t.key as View))} />
           {view === "groups" && (
             <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Group">
               <button type="button" aria-pressed={!groupId} onClick={() => setGroupId(null)}
@@ -201,6 +205,7 @@ export function BenchDeskPage() {
 
       {view === "insights" && <BenchInsightsView />}
       {view === "training" && <TrainingPlansView />}
+      {view === "courses" && <CourseLibraryView canEdit={canEdit} toast={toast} />}
       {view === "bench" && canEdit && suggestions.length > 0 && (
         <div className="flex flex-wrap items-center gap-3 rounded-card border border-purple-200 bg-purple-50 p-3 dark:border-purple-800 dark:bg-purple-950/30">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-purple-500 to-indigo-600 text-white"><Sparkles size={16} /></span>
@@ -365,13 +370,15 @@ function PersonCard({ r, canEdit, selected, onSelect, onMove }: {
 
 /* ================================================================== one person */
 
-type Sec = "overview" | "history" | "tasks" | "activity" | "resume";
+type Sec = "overview" | "history" | "tasks" | "activity" | "resume" | "training" | "tests";
 const SECTIONS: { key: Sec; label: string; icon: typeof UserRound }[] = [
   { key: "overview", label: "Overview", icon: UserRound },
   { key: "history", label: "History", icon: History },
   { key: "tasks", label: "Tasks", icon: ClipboardList },
   { key: "activity", label: "Daily activity", icon: NotebookPen },
   { key: "resume", label: "Resume", icon: FileText },
+  { key: "training", label: "Training courses", icon: GraduationCap },
+  { key: "tests", label: "Test results", icon: ClipboardCheck },
 ];
 
 export function BenchPersonPage() {
@@ -572,6 +579,13 @@ export function BenchPersonPage() {
           )}
           <ActivityList items={p.activity} tasks={p.tasks} empty={`${p.name} has not logged any daily activity yet.`} />
         </Card>
+      )}
+
+      {sec === "tests" && <TestResultsPanel url={`/api/training-library/results?employee_id=${p.id}`} employeeName={p.name} />}
+      {sec === "training" && (
+        <LearningProgressPanel listUrl={`/api/training-library/assignments?employee_id=${p.id}`} catalogueUrl="/api/training-library/catalogue"
+          assignUrl="/api/training-library/assignments" assignBody={{ employee_id: p.id }} employeeName={p.name} canAssign={canEdit}
+          cancelUrl={canEdit ? (aid) => `/api/training-library/assignments/${aid}` : undefined} toast={toast} />
       )}
 
       {sec === "resume" && (

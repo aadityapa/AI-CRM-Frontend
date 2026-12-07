@@ -794,12 +794,15 @@ function InterviewReportModal({ row, onClose }: { row: InterviewRow; onClose: ()
 
 /* ------------------------------------------------------------------ training */
 
-export function MyTraining() {
+export function MyTraining({ hideEmpty }: { hideEmpty?: boolean } = {}) {
   const { data, error, load } = useLoad<TrainingPlanRow[]>("/api/my-workspace/training");
   if (error) return <ErrorBox error={error} onRetry={load} />;
   if (!data) return <div className="p-4 text-sm text-muted">Loading…</div>;
+  if (!data.length && hideEmpty) return null;
   if (!data.length) return <Card title="My training" icon={GraduationCap}><p className="text-sm text-muted">No training plan yet. RMG sets one up when you are learning a new skill.</p></Card>;
   return (
+    <div className="space-y-2">
+    {hideEmpty && <h3 className="text-sm font-bold text-primary">Skill training plans</h3>}
     <div className="grid gap-3 lg:grid-cols-2">
       {data.map((p) => (
         <Card key={p.id} title={p.title} icon={GraduationCap}
@@ -827,6 +830,7 @@ export function MyTraining() {
           </div>
         </Card>
       ))}
+    </div>
     </div>
   );
 }

@@ -10,12 +10,12 @@ import { BuyerCard, ShippingCard } from "./BuyerCard";
 import { Declaration } from "./Declaration";
 import { EInvoiceBand } from "./EInvoiceBand";
 import { exportTaxInvoicePdf } from "./exportTaxInvoicePdf";
-import { GSTSummary, TotalsPanel } from "./GSTSummary";
+import { ExportSummary, GSTSummary, TotalsPanel } from "./GSTSummary";
 import { InvoiceFooter } from "./InvoiceFooter";
 import { InvoiceHeader } from "./InvoiceHeader";
 import { InvoiceTable } from "./InvoiceTable";
 import type { InvoiceData } from "./types";
-import { mapApiInvoiceToData } from "./utils";
+import { mapApiInvoiceToData, setSheetCurrency } from "./utils";
 import styles from "./taxInvoice.module.css";
 
 /** Download file name stem — the server's name, the same as the Word file:
@@ -47,6 +47,8 @@ export function TaxInvoiceDocument({
   einvoice?: boolean;
 }) {
   const showBand = einvoice && canShowEInvoice(data) && !!data.einvoice;
+  // 0173 — amounts on a dollar invoice print in USD (utils.formatINR reads it).
+  setSheetCurrency(data.currency);
   return (
     <div className={styles.page} ref={sheetRef} data-invoice-sheet="1">
       <InvoiceHeader data={data} />
@@ -60,10 +62,17 @@ export function TaxInvoiceDocument({
       <InvoiceTable lines={data.lines} defaultSac={data.sac_code}
         qtyLabel={data.qty_label} rateLabel={data.rate_label} billing={data.billing} />
       <div className={styles.totalsRow}>
-        <GSTSummary gst={data.gst} />
-        <TotalsPanel gst={data.gst} />
+        {data.zero_rated ? (
+          <ExportSummary currency={data.currency} lutNumber={data.lut_number}
+            lutNote={data.lut_note || data.lut_line} exchangeRate={data.kind === "Proforma" ? null : data.exchange_rate}
+            grandTotalInr={data.kind === "Proforma" ? null : data.grand_total_inr} />
+        ) : (
+          <GSTSummary gst={data.gst} />
+        )}
+        <TotalsPanel gst={data.gst} zeroRated={!!data.zero_rated} />
       </div>
-      <AmountWords grandTotal={data.gst.grand_total} taxAmount={data.gst.total_gst} />
+      <AmountWords grandTotal={data.gst.grand_total} taxAmount={data.gst.total_gst}
+        currency={data.currency} zeroRated={!!data.zero_rated} />
       <div className={styles.bottomRow}>
         <BankDetailsBlock bank={data.bank} />
         <Declaration seller={data.seller} share={data.share} hideQr={showBand} />

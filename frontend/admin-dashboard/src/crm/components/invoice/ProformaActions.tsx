@@ -18,6 +18,8 @@ import { useEffect, useState } from "react";
 import { FileCheck2, Undo2 } from "lucide-react";
 import { crmGet, crmPost, crmPut } from "../../api";
 import { Modal, btnPrimary, btnSecondary, inputCls } from "../ui";
+import { isForeign, rateProblem } from "../../lib/currency";
+import { ExchangeRateField } from "./ExchangeRateField";
 import { INVOICE_FORMAT_COLUMNS, type InvoiceFormat } from "./types";
 import { InvoiceNumberHint, useInvoiceNumberCheck } from "./InvoiceNumberCheck";
 
@@ -169,6 +171,8 @@ export function ConvertProformaModal({
   invoiceId,
   invoiceDate,
   roundOff,
+  currency,
+  grandTotal,
   onClose,
   onDone,
   notify,
@@ -177,6 +181,9 @@ export function ConvertProformaModal({
   invoiceDate?: string | null;
   /** The Proforma's current choice (`round_off` not null = rounded). */
   roundOff?: boolean;
+  /** 0173 — a dollar Proforma asks the $ → ₹ rate. */
+  currency?: string | null;
+  grandTotal?: number;
   onClose: () => void;
   onDone: () => void;
   notify: Notify;
@@ -184,6 +191,8 @@ export function ConvertProformaModal({
   const [number, setNumber] = useState("");
   const [date, setDate] = useState((invoiceDate || "").slice(0, 10));
   const [round, setRound] = useState(!!roundOff);
+  const [rate, setRate] = useState("");
+  const rateErr = rateProblem(currency, rate);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // One number, once (26 Nov 2026): checked while it is typed.
@@ -198,6 +207,7 @@ export function ConvertProformaModal({
 
   const submit = async () => {
     if (numberTaken) { setError("This invoice number is already present in the tool — use a different number"); return; }
+    if (rateErr) { setError(rateErr); return; }
     setBusy(true);
     setError("");
     try {
@@ -205,6 +215,7 @@ export function ConvertProformaModal({
         invoice_number: number.trim() || null,
         invoice_date: date || null,
         round_off: round,
+        ...(isForeign(currency) ? { exchange_rate: Number(rate) } : {}),
       });
       notify(res.message || "Original invoice generated");
       onDone();
@@ -223,7 +234,7 @@ export function ConvertProformaModal({
       footer={
         <>
           <button className={btnSecondary} onClick={onClose} disabled={busy}>Cancel</button>
-          <button className={btnPrimary} onClick={submit} disabled={busy || numberTaken}
+          <button className={btnPrimary} onClick={submit} disabled={busy || numberTaken || !!rateErr}
             title={numberTaken ? "This invoice number is already present in the tool" : undefined}>
             <FileCheck2 size={14} /> {busy ? "Generating…" : "Generate invoice"}
           </button>
@@ -246,7 +257,8 @@ export function ConvertProformaModal({
           <span className="mb-1 block text-xs font-semibold text-secondary">Invoice date</span>
           <input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
         </label>
-        <RoundOffToggle value={round} onChange={setRound} />
+        <ExchangeRateField currency={currency} value={rate} onChange={setRate} amount={grandTotal} />
+        {!isForeign(currency) && <RoundOffToggle value={round} onChange={setRound} />}
         <p className="text-xs text-muted">This is the last chance to change it — a generated tax invoice keeps this choice.</p>
         {error && <p className="text-sm text-danger">{error}</p>}
       </div>

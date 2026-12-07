@@ -152,6 +152,15 @@ export interface InvoiceData {
       `Proforma_…` / `EInvoice_…` — the same as the Word file. */
   file_stem?: string | null;
   einvoice_file_stem?: string | null;
+  /** 0173 — "INR" | "USD"; GST 0 % (export under LUT) and its printed line. */
+  currency?: string | null;
+  zero_rated?: boolean;
+  lut_line?: string | null;
+  lut_number?: string | null;
+  lut_note?: string | null;
+  /** Rupees for 1 unit of `currency` (a dollar tax invoice) and its value in ₹. */
+  exchange_rate?: number | null;
+  grand_total_inr?: number | null;
   sac_code?: string | null;
   /** Qty/Rate column labels from the PE billing unit (e.g. "Billed Qty
       (Months)" / "Rate/Month (INR)") — server-resolved so the on-screen view

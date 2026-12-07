@@ -17,8 +17,10 @@ import { CrmLink } from "../routerHooks";
 import { ConfirmModal, ErrorBox, Modal, Spinner, inputCls } from "./ui";
 import { DialogActions, DialogFailure, DialogHero, DialogSection, QuickPicks, WhatHappens, useCtrlEnter } from "./dialogKit";
 import { InvoiceNumberHint, useInvoiceNumberCheck } from "./invoice/InvoiceNumberCheck";
+import { ExchangeRateField } from "./invoice/ExchangeRateField";
+import { fmtMoney, isForeign, isZeroRated, rateProblem } from "../lib/currency";
 import { RoundOffToggle } from "./invoice/ProformaActions";
-import { STATE_LOOK, addDaysIso, iso, num, rupees } from "../lib/billingPlan";
+import { STATE_LOOK, addDaysIso, iso, num } from "../lib/billingPlan";
 import {
   MILESTONE_PICKS, gstPreview, milestoneInvoiceProblem, milestoneProblem, poLine,
   type Milestone, type MilestonesData, type PoOption,
@@ -43,6 +45,11 @@ type FilterKey = typeof FILTERS[number]["key"];
 
 /* ============================================================== the tab */
 
+/** The project's currency (0174) — every amount on the tab is in it. One tab is
+ *  open at a time, so the tab sets it when its data arrives. */
+let MS_CURRENCY = "INR";
+const rupees = (v: number | null | undefined) => fmtMoney(v ?? 0, MS_CURRENCY);
+
 export function ProjectMilestonesTab({ projectId, projectName, customerName, notify }: {
   projectId: number;
   projectName: string;
@@ -50,6 +57,7 @@ export function ProjectMilestonesTab({ projectId, projectName, customerName, not
   notify: Notify;
 }) {
   const [data, setData] = useState<MilestonesData | null>(null);
+  MS_CURRENCY = data?.currency || "INR";
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<FilterKey>("all");
   const [editing, setEditing] = useState<Milestone | "new" | null>(null);
@@ -402,7 +410,7 @@ function MilestoneDialog({ projectId, projectName, item, pos, onClose, onSaved }
 
         <DialogSection n={2} tone="emerald" title="Amount before GST" done={amt > 0}>
           <div className="relative">
-            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-lg font-bold text-muted">₹</span>
+            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-lg font-bold text-muted">{MS_CURRENCY === "USD" ? "$" : "₹"}</span>
             <input className={`${inputCls} !pl-8 !text-lg !font-bold`} inputMode="decimal" value={amount}
               aria-label="Amount before GST" placeholder="0.00" onChange={(e) => setAmount(e.target.value)} />
           </div>
@@ -464,7 +472,12 @@ function MilestoneInvoiceDialog({ projectId, projectName, customerName, item, da
   const po = fixedPo || data.pos.find((p) => p.id === poId) || null;
   const { gst, grand } = gstPreview(item.amount, po?.tax_slab ?? null, round);
   const autoDue = date ? addDaysIso(date, data.credit_days) : "";
-  const problem = milestoneInvoiceProblem({ number, numberTaken, date, dueDate, po, amount: item.amount });
+  // 0173 — a dollar PO: the invoice is in $ and asks the $ → ₹ rate; GST 0 % = LUT.
+  const cur = po?.currency || "INR";
+  const money = (v: number) => fmtMoney(v, cur);
+  const [rate, setRate] = useState("");
+  const problem = milestoneInvoiceProblem({ number, numberTaken, date, dueDate, po, amount: item.amount })
+    || rateProblem(cur, rate);
   const livePos = data.pos.filter((p) => p.status === "Active");
 
   const submit = async () => {
@@ -475,6 +488,7 @@ function MilestoneInvoiceDialog({ projectId, projectName, customerName, item, da
         `/api/projects/${projectId}/milestones/${item.id}/invoice`, {
           invoice_number: number.trim(), invoice_date: date, due_date: dueDate || null,
           po_id: po?.id ?? null, round_off: round,
+          ...(isForeign(cur) ? { exchange_rate: Number(rate) } : {}),
         });
       onSaved(res.message || "Invoice generated", res.data.milestones);
     } catch (e: any) {
@@ -494,7 +508,7 @@ function MilestoneInvoiceDialog({ projectId, projectName, customerName, item, da
       }
       footer={
         <DialogActions onCancel={onClose} busy={busy} tone="emerald" icon={FileCheck2}
-          label={`Generate invoice · ${rupees(grand)}`} busyLabel="Generating…" disabled={!!problem}
+          label={`Generate invoice · ${money(grand)}`} busyLabel="Generating…" disabled={!!problem}
           onConfirm={() => void submit()}
           hint={problem ? <span className="text-amber-700 dark:text-amber-300">{problem}</span> : "Ctrl + Enter to generate"} />
       }>
@@ -549,7 +563,8 @@ function MilestoneInvoiceDialog({ projectId, projectName, customerName, item, da
               </div>
             )}
           </DialogSection>
-          <RoundOffToggle value={round} onChange={setRound} />
+          <ExchangeRateField currency={cur} value={rate} onChange={setRate} amount={grand} />
+          {!isForeign(cur) && <RoundOffToggle value={round} onChange={setRound} />}
           <DialogFailure message={error} />
         </div>
 
@@ -557,14 +572,14 @@ function MilestoneInvoiceDialog({ projectId, projectName, customerName, item, da
           <div className="overflow-hidden rounded-xl border border-emerald-200 bg-surface-1 shadow-raised dark:border-emerald-900">
             <div className="bg-gradient-to-br from-emerald-600 to-teal-600 px-4 py-3 text-[#fff]">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#d1fae5]">This invoice</p>
-              <p className="mt-0.5 text-2xl font-bold tabular-nums">{rupees(grand)}</p>
+              <p className="mt-0.5 text-2xl font-bold tabular-nums">{money(grand)}</p>
               <p className="text-xs text-[#ccfbf1]">with GST</p>
             </div>
             <dl className="space-y-1.5 px-4 py-3 text-sm">
               <div><dt className="text-[11px] font-semibold uppercase tracking-wide text-muted">Milestone {item.s_no} · the invoice line</dt>
                 <dd className="mt-0.5 font-semibold text-primary">{item.description}</dd></div>
-              <div className="flex justify-between gap-2"><dt className="text-secondary">Before GST</dt><dd className="font-semibold tabular-nums">{rupees(item.amount)}</dd></div>
-              <div className="flex justify-between gap-2"><dt className="text-secondary">GST ({po?.tax_slab ?? 18}%)</dt><dd className="tabular-nums">{rupees(gst)}</dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-secondary">Before GST</dt><dd className="font-semibold tabular-nums">{money(item.amount)}</dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-secondary">{isZeroRated(po?.tax_slab) ? "GST 0 % · LUT" : `GST (${po?.tax_slab ?? 18}%)`}</dt><dd className="tabular-nums">{money(gst)}</dd></div>
               {round && <div className="flex justify-between gap-2 text-xs text-muted"><dt>Rounded off</dt><dd>to the rupee</dd></div>}
             </dl>
             <p className="border-t border-subtle px-4 py-2 text-[11px] text-muted">
@@ -575,9 +590,9 @@ function MilestoneInvoiceDialog({ projectId, projectName, customerName, item, da
             <div className="rounded-xl border border-subtle bg-surface-1 p-3.5">
               <p className="text-[11px] font-bold uppercase tracking-wider text-muted">PO {po.po_number}</p>
               <dl className="mt-2 space-y-1.5 text-sm">
-                <div className="flex justify-between gap-2"><dt className="text-secondary">Left now</dt><dd className="tabular-nums">{rupees(po.balance)}</dd></div>
+                <div className="flex justify-between gap-2"><dt className="text-secondary">Left now</dt><dd className="tabular-nums">{money(po.balance)}</dd></div>
                 <div className="flex justify-between gap-2"><dt className="text-secondary">After this</dt>
-                  <dd className={`font-semibold tabular-nums ${po.balance - item.amount < -0.001 ? "text-rose-700 dark:text-rose-300" : ""}`}>{rupees(po.balance - item.amount)}</dd></div>
+                  <dd className={`font-semibold tabular-nums ${po.balance - item.amount < -0.001 ? "text-rose-700 dark:text-rose-300" : ""}`}>{money(po.balance - item.amount)}</dd></div>
               </dl>
             </div>
           )}

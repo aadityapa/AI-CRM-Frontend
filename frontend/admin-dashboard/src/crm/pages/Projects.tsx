@@ -31,6 +31,9 @@ import { useChangeEffect, usePageTab, useSessionState } from "../lib/pageState";
 import { WorkMonth } from "../components/WorkMonth";
 import { ProjectMilestonesTab } from "../components/ProjectMilestones";
 import { billingModelOf } from "../lib/milestones";
+import { currencyOf, fmtMoney, symbolOf } from "../lib/currency";
+import { useEmployeeOptions } from "../lib/employeeOptions";
+import { SearchableSelect } from "../components/SearchableSelect";
 
 /* ------------------------------------------------------------ types & consts */
 
@@ -62,6 +65,8 @@ type Project = {
   status: string;
   /** "TM" (timesheets) or "SOW" (milestones) — 0167. */
   billing_model?: string | null;
+  /** INR | USD — the project's currency (0174). */
+  currency?: string | null;
   /** Last working day (25 Sep 2026) — set only through "Close project". */
   end_date?: string | null;
   closure?: ProjectClosure | null;
@@ -657,6 +662,7 @@ function OverviewTab({
         <Info label="Status" value={<StatusBadge status={project.status} />} />
         <Info label="Last working day" value={project.end_date ? fmtDate(project.end_date) : "— (open-ended)"} />
         <Info label="Billed by" value={<BillingModelChip model={project.billing_model} />} />
+        <Info label="Currency" value={currencyOf(project.currency) === "USD" ? "$ US dollars" : "₹ Rupees"} />
         {billingModelOf(project.billing_model) !== "SOW" && (<>
         <Info label="Billing cycle" value={`Day ${project.billing_cycle_start_day} – ${project.billing_cycle_end_day}`} />
         <Info label="Billing frequency" value={pretty(project.billing_frequency)} />
@@ -884,8 +890,8 @@ function TeamTab({
       /* The whole Commercial Details history, not just today's number — each
          rate with its derived validity and a Current badge. */
       render: (r) => (r.rates?.length
-        ? <RateHistory rates={r.rates} unit={r.billing_unit} compact />
-        : (r.billing_rate != null ? `${r.billing_rate} / ${pretty(r.billing_unit)}` : "—")),
+        ? <RateHistory rates={r.rates} unit={r.billing_unit} compact currency={project.currency} />
+        : (r.billing_rate != null ? `${fmtMoney(r.billing_rate, project.currency)} / ${pretty(r.billing_unit)}` : "—")),
     },
     { key: "is_active", label: "Active", render: (r) => <StatusBadge status={r.is_active ? "Active" : "Inactive"} /> },
     {
@@ -932,6 +938,8 @@ function TeamTab({
       {showAssign && (
         <AssignEmployeeModal
           projectId={project.id}
+          currency={project.currency}
+          takenIds={(project.team || []).filter((m) => m.is_active).map((m) => m.employee_id)}
           onClose={() => setShowAssign(false)}
           onDone={() => { setShowAssign(false); showToast("Employee assigned to project"); reload(); }}
           onError={(m) => showToast(m, "err")}
@@ -951,14 +959,21 @@ function TeamTab({
 }
 
 function AssignEmployeeModal({
-  projectId, onClose, onDone, onError,
+  projectId, currency, takenIds = [], onClose, onDone, onError,
 }: {
   projectId: number;
+  currency?: string | null;
+  takenIds?: number[];
   onClose: () => void;
   onDone: () => void;
   onError: (msg: string) => void;
 }) {
-  const [employees, setEmployees] = useState<any[]>([]);
+  // 5 Dec 2026: EVERY employee (the old `?limit=100` left Manjeet Singh out).
+  const { options: empOptions, loading: empLoading, error: empError } = useEmployeeOptions();
+  const employeeChoices = useMemo(
+    () => empOptions.filter((o) => !takenIds.includes(o.id)).map((o) => ({ value: String(o.id), label: o.label })),
+    [empOptions, takenIds],
+  );
   const [employeeId, setEmployeeId] = useState("");
   const [onboardingDate, setOnboardingDate] = useState("");
   const [experienceYears, setExperienceYears] = useState("");
@@ -967,10 +982,6 @@ function AssignEmployeeModal({
   const [billingUnit, setBillingUnit] = useState("");   // no default — see lib/billingUnits
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    crmGet<any[]>("/api/employees?limit=100").then((r) => setEmployees(r.data || [])).catch(() => {});
-  }, []);
 
   const submit = async () => {
     const errs: Record<string, string> = {};
@@ -1003,13 +1014,9 @@ function AssignEmployeeModal({
     <Modal title="Assign Employee" onClose={onClose} fullScreen>
       <div className="space-y-3">
         <ActionError error={errors._server} />
-        <Field label="Employee" required error={errors.employee}>
-          <select className={inputCls} value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
-            <option value="">Select employee…</option>
-            {employees.map((e) => (
-              <option key={e.id} value={e.id}>{e.full_name || `${e.first_name || ""} ${e.last_name || ""}`.trim() || `#${e.id}`}</option>
-            ))}
-          </select>
+        <Field label="Employee" required error={errors.employee || empError}>
+          <SearchableSelect value={employeeId} onChange={setEmployeeId} options={employeeChoices}
+            placeholder={empLoading ? "Loading every employee…" : `Search ${employeeChoices.length} employees by name or Emp ID…`} />
         </Field>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Onboarding date">
@@ -1026,8 +1033,11 @@ function AssignEmployeeModal({
           </select>
         </Field>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="Billing rate" required error={errors.rate}>
-            <input type="number" min={0} className={inputCls} value={billingRate} onChange={(e) => setBillingRate(e.target.value)} />
+          <Field label={`Billing rate (${symbolOf(currency)} — the project's currency)`} required error={errors.rate}>
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted">{symbolOf(currency)}</span>
+              <input type="number" min={0} className={`${inputCls} !pl-7`} value={billingRate} onChange={(e) => setBillingRate(e.target.value)} />
+            </div>
           </Field>
           <Field label="Rate is priced per" required error={errors.unit}>
             <select className={inputCls} value={billingUnit} onChange={(e) => setBillingUnit(e.target.value)}>

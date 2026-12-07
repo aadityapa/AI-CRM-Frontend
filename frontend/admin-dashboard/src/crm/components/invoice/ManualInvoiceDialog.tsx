@@ -18,16 +18,19 @@ import { Modal, inputCls } from "../ui";
 import { DialogActions, DialogFailure, DialogHero, DialogSection, useCtrlEnter } from "../dialogKit";
 import { InvoiceNumberHint, useInvoiceNumberCheck } from "./InvoiceNumberCheck";
 import { RoundOffToggle } from "./ProformaActions";
+import { ExchangeRateField } from "./ExchangeRateField";
+import { fmtMoney, isForeign, isZeroRated, rateProblem, symbolOf } from "../../lib/currency";
 import { fetchAllMaster } from "../../lib/fetchAllMaster";
 import { useActiveCustomers } from "../../lib/activeCustomers";
 import {
-  addDaysIso, invoiceProblem, iso, linesTotal, num, rupees, type LineDraft, type PlanItem,
+  addDaysIso, invoiceProblem, iso, linesTotal, num, type LineDraft, type PlanItem,
 } from "../../lib/billingPlan";
 
 type ProjectRow = { id: number; name: string; customer_id: number | null };
 type PoRow = {
   id: number; po_number: string; customer_id: number; balance_value: number | string;
   total_value?: number | string; end_date?: string | null; tax_slab?: number | string | null; status?: string;
+  currency?: string | null;
 };
 
 let lineSeq = 0;
@@ -48,6 +51,8 @@ export type PlanContext = {
   creditDays: number;
   suggestedNumber: string;
   customerName?: string;
+  /** 0173 — the PO's currency. */
+  currency?: string | null;
 };
 
 export function ManualInvoiceDialog({ mode, plan, onClose, onSaved }: {
@@ -97,6 +102,10 @@ export function ManualInvoiceDialog({ mode, plan, onClose, onSaved }: {
   const po = isPlan ? null : pos.find((p) => p.id === poId) || null;
 
   const poBalance = isPlan ? plan!.poBalance : po ? Number(po.balance_value || 0) : null;
+  // 0173 — a dollar PO's invoice is in $ and asks the $ → ₹ rate; GST 0 % = LUT.
+  const cur = isPlan ? (plan!.currency || "INR") : (po?.currency || "INR");
+  const money = (v: number) => fmtMoney(v, cur);
+  const [rate, setRate] = useState("");
   const slab = isPlan ? plan!.taxSlab : po?.tax_slab != null ? Number(po.tax_slab) : null;
   const sub = linesTotal(lines);
   const gst = slab != null ? Math.round(sub * slab) / 100 : null;
@@ -107,7 +116,8 @@ export function ManualInvoiceDialog({ mode, plan, onClose, onSaved }: {
   const problem = invoiceProblem({
     number, numberTaken, date, dueDate, projectId: projectId ?? (isPlan && plan!.projects.length === 1 ? plan!.projects[0].id : null),
     lines, poBalance,
-  });
+  }) || rateProblem(cur, rate);
+  const rateBody = isForeign(cur) ? { exchange_rate: Number(rate) } : {};
 
   const setLine = (key: string, patch: Partial<LineDraft>) =>
     setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
@@ -122,13 +132,13 @@ export function ManualInvoiceDialog({ mode, plan, onClose, onSaved }: {
           `/api/purchase-orders/${plan!.poId}/billing-plan/${plan!.item.id}/invoice`, {
             invoice_number: number.trim(), invoice_date: date, due_date: dueDate || null,
             description: lines[0].description.trim(), amount: num(lines[0].rate) ?? undefined,
-            project_id: projectId, round_off: round,
+            project_id: projectId, round_off: round, ...rateBody,
           });
         onSaved(res.message || "Invoice raised", res.data.invoice);
       } else {
         const res = await crmPost<{ id: number; invoice_number: string }>("/api/invoices", {
           project_id: projectId, po_id: poId, invoice_number: number.trim(), invoice_date: date,
-          due_date: dueDate || null, round_off: round,
+          due_date: dueDate || null, round_off: round, ...rateBody,
           lines: lines.map((l) => ({ description: l.description.trim(), qty: num(l.qty), rate: num(l.rate) })),
         });
         onSaved(res.message || "Invoice created", res.data);
@@ -168,7 +178,7 @@ export function ManualInvoiceDialog({ mode, plan, onClose, onSaved }: {
           busy={busy}
           tone="emerald"
           icon={FileCheck2}
-          label={`Generate invoice${grand != null ? ` · ${rupees(grand)}` : ""}`}
+          label={`Generate invoice${grand != null ? ` · ${money(grand)}` : ""}`}
           busyLabel="Generating…"
           disabled={!!problem}
           onConfirm={() => void submit()}
@@ -223,7 +233,7 @@ export function ManualInvoiceDialog({ mode, plan, onClose, onSaved }: {
                     onChange={(e) => setPoId(e.target.value ? Number(e.target.value) : null)}>
                     <option value="">No PO</option>
                     {custPos.map((p) => (
-                      <option key={p.id} value={p.id}>{p.po_number} · {rupees(Number(p.balance_value || 0))} left</option>
+                      <option key={p.id} value={p.id}>{p.po_number} · {fmtMoney(Number(p.balance_value || 0), p.currency)} left</option>
                     ))}
                   </select>
                 </label>
@@ -277,9 +287,9 @@ export function ManualInvoiceDialog({ mode, plan, onClose, onSaved }: {
                       )}
                       {/* 30 Nov 2026: no Qty / Rate — a line is what it is for and its amount. */}
                       <label className="block max-w-xs">
-                        <span className="mb-0.5 block text-[11px] font-semibold text-muted">Amount before GST (₹)</span>
+                        <span className="mb-0.5 block text-[11px] font-semibold text-muted">Amount before GST ({symbolOf(cur)})</span>
                         <span className="relative block">
-                          <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-semibold text-muted">₹</span>
+                          <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-semibold text-muted">{symbolOf(cur)}</span>
                           <input className={`${inputCls} !pl-7 font-semibold`} inputMode="decimal" value={l.rate}
                             aria-label={`Line ${i + 1} amount before GST`} placeholder="0.00"
                             onChange={(e) => setLine(l.key, { rate: e.target.value, qty: "1" })} />
@@ -297,12 +307,13 @@ export function ManualInvoiceDialog({ mode, plan, onClose, onSaved }: {
               ))}
               {isPlan && Math.abs(sub - plan!.item.amount) > 0.001 && (
                 <p className="text-xs text-amber-700 dark:text-amber-300">
-                  The plan said {rupees(plan!.item.amount)} — this invoice is {rupees(sub)}.
+                  The plan said {money(plan!.item.amount)} — this invoice is {money(sub)}.
                 </p>
               )}
             </div>
           </DialogSection>
-          <RoundOffToggle value={round} onChange={setRound} />
+          <ExchangeRateField currency={cur} value={rate} onChange={setRate} amount={grand ?? sub} />
+          {!isForeign(cur) && <RoundOffToggle value={round} onChange={setRound} />}
           <DialogFailure message={error} />
         </div>
 
@@ -310,23 +321,25 @@ export function ManualInvoiceDialog({ mode, plan, onClose, onSaved }: {
           <div className="rounded-card border border-subtle bg-surface-1 p-3.5">
             <p className="text-[11px] font-bold uppercase tracking-wider text-muted">This invoice</p>
             <dl className="mt-2 space-y-1.5 text-sm">
-              <div className="flex justify-between gap-2"><dt className="text-secondary">Before GST</dt><dd className="font-semibold">{rupees(sub)}</dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-secondary">Before GST</dt><dd className="font-semibold">{money(sub)}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-secondary">GST{slab != null ? ` (${slab}%)` : ""}</dt>
-                <dd>{gst != null ? rupees(gst) : "From the branch"}</dd></div>
+                <dd>{gst != null ? money(gst) : "From the branch"}</dd></div>
               {grand != null && (
                 <div className="flex justify-between gap-2 border-t border-subtle pt-1.5"><dt className="font-semibold">Total</dt>
-                  <dd className="text-base font-bold text-emerald-700 dark:text-emerald-300">{rupees(grand)}</dd></div>
+                  <dd className="text-base font-bold text-emerald-700 dark:text-emerald-300">{money(grand)}</dd></div>
               )}
             </dl>
-            <p className="mt-2 text-[11px] text-muted">GST is worked out on save from the customer branch (CGST + SGST or IGST).</p>
+            <p className="mt-2 text-[11px] text-muted">{isZeroRated(slab)
+              ? "GST 0 % — export of services under LUT: no tax on this invoice."
+              : "GST is worked out on save from the customer branch (CGST + SGST or IGST)."}</p>
           </div>
           {poBalance != null && (
             <div className="rounded-card border border-subtle bg-surface-1 p-3.5">
               <p className="text-[11px] font-bold uppercase tracking-wider text-muted">PO {isPlan ? plan!.poNumber : po?.po_number}</p>
               <dl className="mt-2 space-y-1.5 text-sm">
-                <div className="flex justify-between gap-2"><dt className="text-secondary">Left now</dt><dd>{rupees(poBalance)}</dd></div>
+                <div className="flex justify-between gap-2"><dt className="text-secondary">Left now</dt><dd>{money(poBalance)}</dd></div>
                 <div className="flex justify-between gap-2"><dt className="text-secondary">After this</dt>
-                  <dd className={`font-semibold ${poBalance - sub < 0 ? "text-rose-700 dark:text-rose-300" : ""}`}>{rupees(poBalance - sub)}</dd></div>
+                  <dd className={`font-semibold ${poBalance - sub < 0 ? "text-rose-700 dark:text-rose-300" : ""}`}>{money(poBalance - sub)}</dd></div>
               </dl>
             </div>
           )}

@@ -4,7 +4,25 @@ import type { PartyDetails } from "./types";
 import { displayOrDash } from "./utils";
 import styles from "./taxInvoice.module.css";
 
+const filled = (v: unknown) => {
+  const s = String(v ?? "").trim();
+  return s && s !== "—" && s !== "-" ? s : "";
+};
+
+/** PURE — the GSTIN / PAN / State lines a party prints (5 Dec 2026). A customer
+ *  outside India (VinFast) has none of them, so a blank line is left out instead
+ *  of printing "GSTIN: — · PAN: —" and "State: —". */
+export function partyTaxLines(party: PartyDetails): { ids: string; state: string } {
+  const gstin = filled(party.gstin);
+  const pan = filled(party.pan);
+  const ids = [gstin && `GSTIN: ${gstin}`, pan && `PAN: ${pan}`].filter(Boolean).join(" · ");
+  const st = filled(party.state);
+  const state = st ? `State: ${st}${party.state_code ? ` (${party.state_code})` : ""}` : "";
+  return { ids, state };
+}
+
 function PartyBody({ party }: { party: PartyDetails }) {
+  const { ids, state } = partyTaxLines(party);
   return (
     <div className={styles.cardBody}>
       <div className={styles.value} style={{ marginBottom: 4 }}>
@@ -16,13 +34,10 @@ function PartyBody({ party }: { party: PartyDetails }) {
         </div>
       ) : null}
       <div className={styles.bodyText}>{displayOrDash(party.address)}</div>
-      <div className={styles.bodyText} style={{ marginTop: 4 }}>
-        GSTIN: {displayOrDash(party.gstin)} · PAN: {displayOrDash(party.pan)}
-      </div>
-      <div className={styles.bodyText}>
-        State: {displayOrDash(party.state)}
-        {party.state_code ? ` (${party.state_code})` : ""}
-      </div>
+      {ids ? (
+        <div className={styles.bodyText} style={{ marginTop: 4 }}>{ids}</div>
+      ) : null}
+      {state ? <div className={styles.bodyText}>{state}</div> : null}
     </div>
   );
 }

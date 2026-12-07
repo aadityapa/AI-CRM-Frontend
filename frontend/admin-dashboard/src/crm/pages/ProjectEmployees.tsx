@@ -20,6 +20,7 @@ import {
 import { TeachingEmpty } from "../components/TeachingEmpty";
 import { InfoChip, SectionHeaderBanner, WizardField } from "../components/wizard";
 import { SearchableSelect } from "../components/SearchableSelect";
+import { fetchAllMaster } from "../lib/fetchAllMaster";
 import { BILLING_UNITS, BILLING_UNIT_REQUIRED } from "../lib/billingUnits";
 import { toDateKey } from "../lib/calendarDates";
 import { ReleaseCell } from "../components/ReleasePlanPanel";
@@ -84,7 +85,7 @@ type EmpGroup = {
   mappings: PeRow[];
 };
 
-type Opt = { id: number; name: string };
+type Opt = { id: number; name: string; currency?: string | null };
 const money = (v?: number | null) => (v == null ? "—" : `₹${Number(v).toLocaleString("en-IN")}`);
 const dt = (v?: string | null) => (v ? new Date(v).toLocaleDateString() : "—");
 
@@ -164,10 +165,12 @@ export type RateRowOut = {
  * Reused by the PE list, the project Team tab and the PE detail page, so all
  * three read the same story: rate — from → until (day before the next), the
  * last one open-ended, the one in force today marked Current. */
-export function RateHistory({ rates, unit, compact = false }: {
+export function RateHistory({ rates, unit, compact = false, currency }: {
   rates?: RateRowOut[] | null;
   unit?: string | null;
   compact?: boolean;
+  /** The project's currency (0174) — "$60 / Hourly" on a dollar project. */
+  currency?: string | null;
 }) {
   const rows = (rates || [])
     .filter((r) => r.effective_from)
@@ -190,7 +193,7 @@ export function RateHistory({ rates, unit, compact = false }: {
         return (
           <div key={r.id ?? i}
             className={`flex flex-wrap items-baseline gap-x-2 ${compact ? "text-xs" : "text-sm"} ${isCurrent ? "font-semibold text-primary" : "text-secondary"}`}>
-            <span>{money(r.rate)}{(r.billing_unit || unit) ? ` / ${r.billing_unit || unit}` : ""}</span>
+            <span>{currency && currency !== "INR" ? (r.rate == null ? "—" : `$${Number(r.rate).toLocaleString("en-US")}`) : money(r.rate)}{(r.billing_unit || unit) ? ` / ${r.billing_unit || unit}` : ""}</span>
             <span className={compact ? "text-[11px] text-muted" : "text-xs text-muted"}>
               {fmtD(r.effective_from)} → {until}
             </span>
@@ -226,8 +229,10 @@ function MapModal({ onClose, onSaved, notify }: {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    crmGet<any[]>("/api/projects?limit=500").then((r) => setProjects((r.data || []).map((p) => ({ id: p.id, name: p.name })))).catch(() => {});
-    crmGet<any[]>("/api/employees?limit=1000").then((r) => setEmployees(r.data || [])).catch(() => {});
+    // 5 Dec 2026: every page — `?limit=` is clamped to 100, so people / projects past it never listed.
+    fetchAllMaster<any>("/api/projects").then((rows) => setProjects(rows.map((p) => ({ id: p.id, name: p.name, currency: p.currency })))).catch(() => {});
+    // Only WORKING people can be mapped (5 Dec 2026, user ask) — the Employees tab's "Working".
+    fetchAllMaster<any>("/api/employees?is_active=true").then(setEmployees).catch(() => {});
   }, []);
 
   const empLabel = (e: any) =>
@@ -356,6 +361,14 @@ function MapModal({ onClose, onSaved, notify }: {
           </div>
 
           <h3 className={sectionTitle}>Commercial Details</h3>
+          {(() => {
+            const cur = projects.find((p) => String(p.id) === projectId)?.currency;
+            return cur && cur !== "INR" ? (
+              <p className="mb-3 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-200">
+                This project bills in US dollars — type every rate below in $.
+              </p>
+            ) : null;
+          })()}
           <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
             <WizardField label="Rate is priced per" required error={errors.unit} icon="hash" filled={!!unit}>
               <select className={inputCls} value={unit} aria-invalid={!!errors.unit}
@@ -659,7 +672,7 @@ export function ProjectEmployeesPage({ embedded = false }: { embedded?: boolean 
   }, [search]);
 
   useEffect(() => {
-    crmGet<any[]>("/api/projects?limit=200").then((r) => setProjects((r.data || []).map((p) => ({ id: p.id, name: p.name })))).catch(() => {});
+    fetchAllMaster<any>("/api/projects").then((rows) => setProjects(rows.map((p) => ({ id: p.id, name: p.name })))).catch(() => {});
     crmGet<any[]>("/api/customers/names?status=Active").then((r) => setCustomers((r.data || []).map((c) => ({ id: c.id, name: c.name })))).catch(() => {});
   }, []);
 

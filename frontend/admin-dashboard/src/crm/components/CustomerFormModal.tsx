@@ -1061,6 +1061,7 @@ export function CustomerFormModal({
               <SearchableSelect
                 value={f.state}
                 options={optionsFromStrings(INDIAN_STATES)}
+                allowAdd
                 searchable
                 placeholder="Search state…"
                 onChange={(v) => setField("state", v)}
@@ -1147,6 +1148,7 @@ export function CustomerFormModal({
                           <SearchableSelect
                             value={b.state}
                             options={optionsFromStrings(INDIAN_STATES)}
+                            allowAdd
                             searchable
                             placeholder="State"
                             onChange={(v) => updateBranch(b.key, { state: v })}

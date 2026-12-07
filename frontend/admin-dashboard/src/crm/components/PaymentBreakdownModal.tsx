@@ -13,6 +13,7 @@
  * + the sheet summary); nothing is recomputed here except the two ₹ lines the
  * old pop-up already derived (LOP deduction and comp-off addition).
  */
+import { sheetMoney } from "../lib/sheetCurrency";
 import type { ReactNode } from "react";
 import {
   AlertTriangle, Briefcase, CalendarRange, Calculator, Clock, Coffee, IndianRupee, Info, Lock,
@@ -64,10 +65,8 @@ export type BreakdownSheet = {
 
 /** ₹ with paise only when there are paise ("₹49,201.20", "₹2,00,000"). PURE. */
 export function rupee(v?: number | null): string {
-  if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
-  const n = Number(v);
-  const whole = Math.abs(n % 1) < 0.005;
-  return `₹${n.toLocaleString("en-IN", { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 })}`;
+  // 5 Dec 2026 — in the project's currency ($ on a dollar project).
+  return sheetMoney(v);
 }
 const figure = (v?: number | null) =>
   v === null || v === undefined ? "—" : Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 });
@@ -278,7 +277,7 @@ export function PaymentBreakdownModal({ line, totals, summary, sheet, loading, w
                       <Row k="Total GST" v={rupee(t.tax_amount)} />
                     </>
                   ) : (
-                    <Row k="GST" v={rupee(t.tax_amount)} />
+                    <Row k="GST" v={Number(t.tax_amount) === 0 ? "Not charged" : rupee(t.tax_amount)} muted={Number(t.tax_amount) === 0} />
                   )
                 )}
               </dl>
@@ -289,7 +288,7 @@ export function PaymentBreakdownModal({ line, totals, summary, sheet, loading, w
                 <div className="text-display text-2xl font-extrabold tabular-nums">
                   {rupee(t.grand_total != null ? t.grand_total : t.sub_total)}
                 </div>
-                {t.grand_total != null && <div className="text-xs text-white/80">incl. GST {rupee(t.tax_amount)}</div>}
+                {t.grand_total != null && Number(t.tax_amount) !== 0 && <div className="text-xs text-white/80">incl. GST {rupee(t.tax_amount)}</div>}
               </div>
             </div>
             {sheet?.employee && (

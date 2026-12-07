@@ -475,6 +475,7 @@ function BranchFormModal({
               <SearchableSelect
                 value={form.state}
                 options={optionsFromStrings(INDIAN_STATES)}
+                allowAdd
                 searchable
                 placeholder="Search state…"
                 onChange={(v) => set("state", v)}

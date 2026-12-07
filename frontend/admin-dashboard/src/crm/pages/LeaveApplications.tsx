@@ -134,9 +134,11 @@ export function LeaveApplicationsPage({ embedded = false }: { embedded?: boolean
 
   useEffect(() => {
     crmGet<LeaveType[]>("/api/leave-policy-types?limit=100").then((r) => setLeaveTypes(r.data || [])).catch(() => {});
-    crmGet<any[]>("/api/projects?limit=100").then((r) => setProjects(r.data || [])).catch(() => {});
+    import("../lib/fetchAllMaster").then(({ fetchAllMaster }) =>
+      fetchAllMaster<any>("/api/projects").then(setProjects)).catch(() => {});
     if (isHr) {
-      crmGet<any[]>("/api/employees?limit=100").then((r) => setEmployees(r.data || [])).catch(() => {});
+      import("../lib/fetchAllMaster").then(({ fetchAllMaster }) =>
+        fetchAllMaster<any>("/api/employees").then(setEmployees)).catch(() => {});
     }
   }, [isHr]);
 

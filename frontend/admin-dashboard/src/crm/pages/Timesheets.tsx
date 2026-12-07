@@ -2,6 +2,7 @@
  * header info card, daily entries grid with server-computed billables, collapsible
  * invoice-preview section (Finance/Admin can generate the invoice), summary rollup,
  * submit/approve/reject workflow. */
+import { isSheetForeign, setSheetCurrency, sheetCurrency, sheetMoney } from "../lib/sheetCurrency";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { AlertTriangle, Bell, BellRing, CalendarDays, CalendarClock, Check, ChevronDown, Clock, FilePlus2, RefreshCw, History, MessageSquare, Plus, Receipt, Save, Send, ShieldCheck, Undo2, Upload, X } from "lucide-react";
@@ -144,6 +145,8 @@ type BillingPolicy = {
 };
 
 type TimesheetDetail = Timesheet & {
+  /** INR | USD — the project's currency (0174). */
+  currency?: string | null;
   /** Linked invoice (3 Sep 2026, invoice undo) — null until generated. */
   invoice?: InvoiceRef | null;
   can_reject?: boolean;
@@ -534,8 +537,8 @@ const leavePeriodLabel = (p?: string | null) => {
 };
 const weekday = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { weekday: "long" });
 const entryDate = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString();
-const inr = (v?: number | null) =>
-  v == null ? "—" : `₹${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+/** Money in the open sheet's currency — $ on a dollar project (5 Dec 2026). */
+const inr = (v?: number | null) => sheetMoney(v);
 const num = (v?: number | null): React.ReactNode => (v ?? "—");
 /* Mirrors the shared :focus-visible ring used across CRM UI primitives. */
 const focusRing = "focus-visible:outline-none focus-visible:shadow-focus-ring";
@@ -1717,6 +1720,9 @@ export function TimesheetDetailPage() {
      an invoice raised by mistake together with the sheet behind it. */
   const isAdmin = useHasRole("Admin", "CEO");
   const [ts, setTs] = useState<TimesheetDetail | null>(null);
+  // Every figure on the sheet is in the project's currency (5 Dec 2026).
+  setSheetCurrency(ts?.currency);
+  useEffect(() => () => setSheetCurrency("INR"), []);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [entries, setEntries] = useState<EntryRow[]>([]);
   const [dirty, setDirty] = useState(false);
@@ -3034,6 +3040,8 @@ function Stat({ label, value, hint }: { label: string; value: React.ReactNode; h
 /* ---------------------------------------------------- PO selection (invoice) */
 
 type PoOptionsPayload = {
+  /** INR | USD — the project's currency (0174). */
+  project_currency?: string | null;
   pos: PoOption[];
   selected_po_id: number | null;
   suggested_po_id?: number | null;
@@ -3090,6 +3098,12 @@ export function PoSelectModal({ timesheetId, onClose, onGenerated, showToast }: 
   showToast: (msg: string, kind?: "ok" | "err") => void;
 }) {
   const [data, setData] = useState<PoOptionsPayload | null>(null);
+  // Closing the dialog gives back the currency the page had (the sheet's own).
+  const currencyBefore = useRef(sheetCurrency());
+  // The Proforma is in the project's currency ($ for VinFast) — 5 Dec 2026.
+  if (data?.project_currency) setSheetCurrency(data.project_currency);
+  const foreign = isSheetForeign();
+  useEffect(() => () => setSheetCurrency(currencyBefore.current), []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [poId, setPoId] = useState<string>("");
@@ -3251,7 +3265,7 @@ export function PoSelectModal({ timesheetId, onClose, onGenerated, showToast }: 
             ? { po_id: r.po_id, quantity: Number(r.qty) }
             : { po_id: r.po_id, amount: Number(r.amount) }));
         const res = await crmPost<{ invoices: any[] }>(`/api/timesheets/${timesheetId}/generate-invoice`,
-          { splits, invoice_format: format, round_off: roundOff });
+          { splits, invoice_format: format, round_off: roundOff && !foreign });
         showToast(res.message || "Proformas raised");
         onGenerated();
         onClose();
@@ -3280,8 +3294,8 @@ export function PoSelectModal({ timesheetId, onClose, onGenerated, showToast }: 
         {
           ...(selected ? { po_id: selected.id } : {}),
           invoice_format: format,
-          round_off: roundOff,
-          ...(Object.keys(overrides).length === 0 && roundPerDayOn ? { round_per_day: true } : {}),
+          round_off: roundOff && !foreign,
+          ...(Object.keys(overrides).length === 0 && roundPerDayOn && !foreign ? { round_per_day: true } : {}),
           ...overrides,
         },
       );
@@ -3349,7 +3363,7 @@ export function PoSelectModal({ timesheetId, onClose, onGenerated, showToast }: 
   /* Per-day round off (24 Oct 2026): offered on a part month of a Monthly /
      Yearly rate, one PO, qty / rate untouched. The server applies the same rule. */
   const perDayPlan = !splitMode && !edited ? roundPerDay(li0) : null;
-  const perDayActive = roundPerDayOn && !!perDayPlan;
+  const perDayActive = roundPerDayOn && !!perDayPlan && !foreign;
   const shownAmount = perDayActive ? perDayPlan!.amount : liveAmount;
   const balanceAfter = selected && selected.balance_value != null ? selected.balance_value - shownAmount : null;
   const reissue = !!data?.returned_proforma;
@@ -3429,7 +3443,7 @@ export function PoSelectModal({ timesheetId, onClose, onGenerated, showToast }: 
             <DialogSection n={1} title="Invoice format for this customer" tone="amber" done
               hint="Which optional columns this customer's document prints. Confirmed here, remembered on the customer for next month; Finance can still correct it.">
               <InvoiceFormatPicker value={format} onChange={setFormat} />
-              <div className="mt-2"><RoundOffToggle value={roundOff} onChange={setRoundOff} /></div>
+              {!foreign && <div className="mt-2"><RoundOffToggle value={roundOff} onChange={setRoundOff} /></div>}
             </DialogSection>
 
             {data?.rate && (
@@ -3689,7 +3703,7 @@ export function PoSelectModal({ timesheetId, onClose, onGenerated, showToast }: 
                     <span className="text-xs font-semibold text-secondary">Sub-total (before GST)</span>
                     <span className="text-xl font-bold tabular-nums text-primary">{inr(shownAmount)}</span>
                   </div>
-                  {perDayPlan && <RoundPerDayToggle value={roundPerDayOn} onChange={setRoundPerDayOn} plan={perDayPlan} />}
+                  {perDayPlan && !foreign && <RoundPerDayToggle value={roundPerDayOn} onChange={setRoundPerDayOn} plan={perDayPlan} />}
                   {balanceAfter != null && (
                     <div className={`rounded-card px-3 py-2 text-xs ${balanceAfter < 0
                       ? "bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300"

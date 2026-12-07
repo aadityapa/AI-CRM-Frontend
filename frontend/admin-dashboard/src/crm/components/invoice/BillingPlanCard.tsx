@@ -309,6 +309,7 @@ export function BillingPlanCard({ poId, customerName, canEdit, canRaise, notify,
             item: raise, projects: plan.projects,
             defaultProjectId: raise.project_id ?? (plan.projects.length === 1 ? plan.projects[0].id : null),
             creditDays: plan.credit_days, suggestedNumber: plan.next_invoice_number, customerName,
+            currency: plan.po.currency,
           }}
           onClose={() => setRaise(null)}
           onSaved={(msg) => { setRaise(null); notify(msg); load(); onChanged?.(); }}

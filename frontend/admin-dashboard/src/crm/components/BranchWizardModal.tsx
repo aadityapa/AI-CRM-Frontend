@@ -1132,6 +1132,7 @@ export function EditBranchWizard({
               <SearchableSelect
                 value={ident.state}
                 options={optionsFromStrings(INDIAN_STATES)}
+                allowAdd
                 searchable
                 placeholder="Search state…"
                 onChange={(v) => setI("state", v)}

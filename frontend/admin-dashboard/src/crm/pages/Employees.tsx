@@ -1578,6 +1578,7 @@ function AddressFields({
         <SearchableSelect
           value={value.state}
           options={optionsFromStrings(INDIAN_STATES)}
+          allowAdd
           searchable
           placeholder="Search state…"
           onChange={(v) => onChange({ ...value, state: v })}

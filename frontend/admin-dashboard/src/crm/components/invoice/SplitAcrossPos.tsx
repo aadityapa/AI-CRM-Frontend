@@ -15,6 +15,7 @@
  * `plan_date_splits`, mirrored by `dateRangeAmount`. A day strip shows which
  * part bills each day.
  */
+import { sheetMoney } from "../../lib/sheetCurrency";
 import { Plus, Sparkles, Trash2, Wand2 } from "lucide-react";
 
 import { inputCls } from "../ui";
@@ -143,7 +144,7 @@ export function dateProblems(rows: SplitRow[], pos: PoOption[], sd: SplitDays, t
     if (amt <= 0) out.push(`Nothing billable between ${fmtShort(r.start)} and ${fmtShort(r.end)}`);
     const po = pos.find((p) => p.id === r.po_id);
     if (po?.balance_value != null && amt > po.balance_value + 0.005) {
-      out.push(`${po.po_number} has only ₹${po.balance_value.toLocaleString("en-IN")} left`);
+      out.push(`${po.po_number} has only ${sheetMoney(po.balance_value)} left`);
     }
     ranges.push([r.start, r.end]);
   }
@@ -230,7 +231,7 @@ export function splitProblems(rows: SplitRow[], pos: PoOption[], opts: {
     if (amt <= 0) out.push(`Enter the ${opts.byQty ? "hours / days" : "amount"} on every line`);
     const po = pos.find((p) => p.id === r.po_id);
     if (po?.balance_value != null && amt > po.balance_value + 0.005) {
-      out.push(`${po.po_number} has only ₹${po.balance_value.toLocaleString("en-IN")} left`);
+      out.push(`${po.po_number} has only ${sheetMoney(po.balance_value)} left`);
     }
   });
   const total = rows.reduce((s, r) => s + rowAmount(r, opts.byQty, opts.rate), 0);
@@ -238,8 +239,7 @@ export function splitProblems(rows: SplitRow[], pos: PoOption[], opts: {
   return Array.from(new Set(out));
 }
 
-const inr = (n: number | null | undefined) =>
-  n == null ? "—" : `₹${Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const inr = (n: number | null | undefined) => sheetMoney(n);
 
 /** One cell per day of the sheet, coloured by the part that bills it — so the
  * GM SEES that 1–29 Mar is on PO A and 30–31 Mar on PO B, and what is left. */

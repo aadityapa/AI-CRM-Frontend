@@ -36,6 +36,14 @@ export type PoOption = {
   employee_name?: string | null;
   /** Tagged to this timesheet's employee OR billed for them before (server). */
   employee_match?: boolean;
+  /** 0173 — "INR" | "USD"; GST 0 % (export under LUT). */
+  currency?: string | null;
+  /** 0174: the PO's currency is not the project's — it cannot be drawn. */
+  currency_mismatch?: boolean;
+  zero_rated?: boolean;
+  /** 0173 — the PO is divided between employees: this person's share, or
+   *  {none: true} when they have none; null = not divided. */
+  employee_share?: { amount?: number; used?: number; balance?: number; none?: boolean } | null;
   tagged_to_employee?: boolean;
   billed_before?: number;
 };
@@ -55,8 +63,8 @@ export function poScopes(pos: PoOption[]) {
   return { employee, project, all: pos.length, initial: (employee ? "employee" : project ? "project" : "all") as PoScope };
 }
 
-const inr = (v?: number | null) =>
-  v == null ? "—" : `₹${Math.round(v).toLocaleString("en-IN")}`;
+const inr = (v?: number | null, code?: string | null) =>
+  v == null ? "—" : `${String(code || "INR").toUpperCase() === "USD" ? "$" : "₹"}${Math.round(v).toLocaleString(String(code || "INR").toUpperCase() === "USD" ? "en-US" : "en-IN")}`;
 
 const dShort = (iso?: string | null) =>
   iso ? new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—";
@@ -201,11 +209,17 @@ export function PoPicker({ pos, value, onChange, employeeName, suggestedId, mont
                       <span className={`${CHIP} bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300`}>Raised for {p.employee_name}</span>
                     )}
                     {p.expired && <span className={`${CHIP} bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300`}>Expired</span>}
+                    {String(p.currency || "INR").toUpperCase() === "USD" && <span className={`${CHIP} bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300`}>In $</span>}
+                    {p.currency_mismatch && <span className={`${CHIP} bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300`}>Not the project&rsquo;s currency</span>}
+                    {p.zero_rated && <span className={`${CHIP} bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300`}>GST 0 % · LUT</span>}
+                    {p.employee_share && (p.employee_share.none
+                      ? <span className={`${CHIP} bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300`}>Divided — no share for this employee</span>
+                      : <span className={`${CHIP} bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300`}>Their share: {inr(p.employee_share.balance, p.currency)} left of {inr(p.employee_share.amount, p.currency)}</span>)}
                     {disabled && <StatusBadge status={p.status} />}
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-secondary">
                     <span className="inline-flex items-center gap-1 tabular-nums">
-                      <Wallet size={12} aria-hidden /> <b className="text-success">{inr(p.balance_value)}</b> left of {inr(p.total_value)}
+                      <Wallet size={12} aria-hidden /> <b className="text-success">{inr(p.balance_value, p.currency)}</b> left of {inr(p.total_value, p.currency)}
                     </span>
                     <span className="inline-flex items-center gap-1 tabular-nums">
                       <CalendarRange size={12} aria-hidden /> {dShort(p.start_date)} → {p.end_date ? dShort(p.end_date) : "open"}

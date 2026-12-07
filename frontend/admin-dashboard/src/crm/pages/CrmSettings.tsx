@@ -494,6 +494,15 @@ const INVOICE_GROUPS: typeof ORG_GROUPS = [
     ],
   },
   {
+    title: "Export under LUT (GST 0 %)",
+    hint: "Printed on every invoice of a PO whose GST slab is 0 % — no CGST, SGST or IGST is charged.",
+    fields: [
+      { key: "invoice.lut_number", label: "LUT number (ARN)", placeholder: "e.g. AD270326001234X" },
+      { key: "invoice.lut_note", label: "Line printed on the invoice",
+        placeholder: "Supply meant for export of services under LUT without payment of IGST" },
+    ],
+  },
+  {
     title: "Scan-to-view QR",
     hint: "Where the QR beside the seal sends a phone. Blank = this app's own public invoice page.",
     fields: [

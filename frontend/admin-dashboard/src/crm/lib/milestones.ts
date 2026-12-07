@@ -30,6 +30,7 @@ export const billingModelLabel = (v?: string | null) =>
 export type PoOption = {
   id: number; po_number: string; status: string; total_value: number; balance: number;
   start_date: string | null; end_date: string | null; expired: boolean; tax_slab: number | null; linked: boolean;
+  currency?: string | null;
 };
 
 export type Milestone = PlanItem & {
@@ -51,6 +52,8 @@ export type MilestonesData = {
   credit_days: number;
   credit_days_source: string;
   next_invoice_number: string;
+  /** INR | USD — the project's currency (0174). */
+  currency?: string;
   can: { edit: boolean; raise: boolean };
 };
 

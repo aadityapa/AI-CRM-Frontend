@@ -132,7 +132,8 @@ export function BranchTimesheetsTab({ projects }: { projects: BranchProject[] })
   const [status, setStatus] = useState("");
   const [employees, setEmployees] = useState<any[]>([]);
   useEffect(() => {
-    crmGet<any[]>("/api/employees?limit=100").then((r) => setEmployees(r.data || [])).catch(() => {});
+    import("../lib/fetchAllMaster").then(({ fetchAllMaster }) =>
+      fetchAllMaster<any>("/api/employees").then(setEmployees)).catch(() => {});
   }, []);
   const projectName = useMemo(() => {
     const m = new Map(projects.map((p) => [p.id, p.name]));

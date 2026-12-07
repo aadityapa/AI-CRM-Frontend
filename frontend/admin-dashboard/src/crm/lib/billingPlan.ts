@@ -33,6 +33,7 @@ export type BillingPlan = {
   po: {
     id: number; po_number: string; customer_id: number; total_value: number; consumed: number;
     balance: number; start_date: string | null; end_date: string | null; tax_slab: number | null; status: string;
+    currency?: string | null;
   };
   items: PlanItem[];
   summary: {

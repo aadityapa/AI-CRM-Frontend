@@ -28,6 +28,10 @@ import {
 } from "../components/wizard";
 import { ContactPersonFormModal } from "../components/ContactPersonFormModal";
 import { SearchableSelect, type SearchableOption } from "../components/SearchableSelect";
+import {
+  CURRENCIES, autoShares, currencyOf, fmtMoney, isForeign, isZeroRated, sameShares, sharesProblem, symbolOf,
+  type CurrencyCode, type ShareRow,
+} from "../lib/currency";
 import { fetchAllMaster } from "../lib/fetchAllMaster";
 import { useActiveCustomers } from "../lib/activeCustomers";
 import { COUNTRIES, DEFAULT_COUNTRY } from "../constants/geo";
@@ -41,6 +45,7 @@ import {
   ReversePaymentDialog, type PaymentRow,
 } from "../components/invoice/PaymentLink";
 import { RecordPaymentDialog } from "../components/invoice/RecordPaymentDialog";
+import { exportRows } from "../components/invoice/GSTSummary";
 import { BulkSettleDialog, SettleInFullDialog } from "../components/invoice/SettleInFull";
 import { AmountCorrectionNote, CorrectAmountsDialog, UndoAmountsDialog } from "../components/invoice/CorrectAmounts";
 import { TdsChip, TdsDeductionModal, TdsDetailModal, tdsBasisText, tdsStatusLabel, type TdsInfo } from "../components/invoice/TdsDeduction";
@@ -77,6 +82,10 @@ function ProformaKindBadge({ returned }: { returned: boolean }) {
 
 const inr = (v: number | null | undefined): string =>
   v == null ? "—" : `₹${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+
+/** 0173 — a row's amount in its own currency ($ for a dollar PO / invoice). */
+const rowMoney = (row: any, v: number | null | undefined): string =>
+  (isForeign(row?.currency) ? fmtMoney(v, row.currency) : inr(v));
 
 /** Tax Invoice–style currency: "₹ " + en-IN with forced 2dp. */
 const formatGstInr = (v: number | null | undefined): string =>
@@ -318,12 +327,16 @@ function GstChip({ label, value }: { label: string; value: string }) {
 }
 
 /** KARNEX GST breakdown — mirrors Tax Invoice layout with CRM/Dune tokens. */
-function InvoiceGstSection({ gst }: { gst: any }) {
+function InvoiceGstSection({ gst, currency = "INR", zeroRated = false, lut }: {
+  gst: any; currency?: string | null; zeroRated?: boolean; lut?: { line?: string; number?: string } | null;
+}) {
   if (!gst) return null;
+  const fmt = (v: number) => (isForeign(currency) ? fmtMoney(v, currency) : formatGstInr(v));
+  const L = zeroRated ? ["CGST @ 0%", "SGST @ 0%", "IGST @ 0%"] : ["CGST @ 9%", "SGST @ 9%", "IGST @ 18%"];
   const row = (label: string, value: number, muted?: boolean) => (
     <div className={`flex items-center justify-between gap-3 py-1.5 text-sm ${muted ? "text-muted" : "text-primary"}`}>
       <span>{label}</span>
-      <span className="font-display tabular-nums">{formatGstInr(value)}</span>
+      <span className="font-display tabular-nums">{fmt(value)}</span>
     </div>
   );
   const note = typeof gst.note === "string" ? gst.note : "";
@@ -341,28 +354,53 @@ function InvoiceGstSection({ gst }: { gst: any }) {
       {!missing && note && (
         <div className="text-xs text-muted">{note}</div>
       )}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="rounded-card border border-subtle bg-surface-1 px-4 py-3 shadow-sm">
-          <div className="mb-2 text-xs font-bold uppercase tracking-wide text-muted">GST Summary</div>
-          {row("CGST @ 9%", Number(gst.cgst || 0), Number(gst.cgst || 0) === 0)}
-          {row("SGST @ 9%", Number(gst.sgst || 0), Number(gst.sgst || 0) === 0)}
-          {row("IGST @ 18%", Number(gst.igst || 0), Number(gst.igst || 0) === 0)}
-          <div className="mt-1 border-t border-subtle pt-1.5">
-            {row("Total GST", Number(gst.total_gst || 0))}
-          </div>
+      {zeroRated && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
+          No GST — {lut?.line || "Supply meant for export of services under LUT without payment of IGST"}
         </div>
+      )}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {zeroRated ? (
+          <div className="rounded-card border border-subtle bg-surface-1 px-4 py-3 shadow-sm">
+            <div className="mb-2 text-xs font-bold uppercase tracking-wide text-muted">Export of services</div>
+            {exportRows({ currency, lutNumber: (lut as { number?: string } | null)?.number }).map((r) => (
+              <div key={r.label} className="flex items-center justify-between gap-3 py-1.5 text-sm text-primary">
+                <span className="text-muted">{r.label}</span>
+                <span className="font-semibold">{r.value}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-card border border-subtle bg-surface-1 px-4 py-3 shadow-sm">
+            <div className="mb-2 text-xs font-bold uppercase tracking-wide text-muted">GST Summary</div>
+            {row(L[0], Number(gst.cgst || 0), Number(gst.cgst || 0) === 0)}
+            {row(L[1], Number(gst.sgst || 0), Number(gst.sgst || 0) === 0)}
+            {row(L[2], Number(gst.igst || 0), Number(gst.igst || 0) === 0)}
+            <div className="mt-1 border-t border-subtle pt-1.5">
+              {row("Total GST", Number(gst.total_gst || 0))}
+            </div>
+          </div>
+        )}
         <div className="overflow-hidden rounded-card border border-subtle bg-surface-1 shadow-sm">
           <div className="px-4 py-3">
             {row("Sub Total", Number(gst.subtotal ?? gst.sub_total ?? 0))}
-            {row("CGST @ 9%", Number(gst.cgst || 0), Number(gst.cgst || 0) === 0)}
-            {row("SGST @ 9%", Number(gst.sgst || 0), Number(gst.sgst || 0) === 0)}
-            {row("IGST @ 18%", Number(gst.igst || 0), Number(gst.igst || 0) === 0)}
-            {row("Total GST Tax", Number(gst.total_gst || 0))}
+            {zeroRated ? (
+              <div className="flex items-center justify-between gap-3 py-1.5 text-sm text-muted">
+                <span>GST</span><span>Not applicable (LUT)</span>
+              </div>
+            ) : (
+              <>
+                {row(L[0], Number(gst.cgst || 0), Number(gst.cgst || 0) === 0)}
+                {row(L[1], Number(gst.sgst || 0), Number(gst.sgst || 0) === 0)}
+                {row(L[2], Number(gst.igst || 0), Number(gst.igst || 0) === 0)}
+                {row("Total GST Tax", Number(gst.total_gst || 0))}
+              </>
+            )}
             {gst.round_off != null && row("Round Off", Number(gst.round_off))}
           </div>
           <div className="flex items-center justify-between gap-3 bg-[color:var(--accent,#c2410c)] px-4 py-3 text-sm font-bold text-white">
-            <span>GRAND TOTAL</span>
-            <span className="font-display tabular-nums">{formatGstInr(Number(gst.grand_total || 0))}</span>
+            <span>{zeroRated ? "TOTAL AMOUNT PAYABLE" : "GRAND TOTAL"}</span>
+            <span className="font-display tabular-nums">{fmt(Number(gst.grand_total || 0))}</span>
           </div>
         </div>
       </div>
@@ -567,9 +605,9 @@ export function PurchaseOrdersPage({ embedded = false }: { embedded?: boolean } 
                       <PoPeriod start={r.start_date} end={r.end_date} />
                     </td>
                     <td className="px-3 py-2.5 text-secondary">{r.po_type}</td>
-                    <td className="px-3 py-2.5 tnum">{inr(r.total_value)}</td>
-                    <td className="px-3 py-2.5 tnum">{inr(r.consumed_value)}</td>
-                    <td className="px-3 py-2.5 tnum">{inr(r.balance_value)}</td>
+                    <td className="px-3 py-2.5 tnum">{rowMoney(r, r.total_value)}</td>
+                    <td className="px-3 py-2.5 tnum">{rowMoney(r, r.consumed_value)}</td>
+                    <td className="px-3 py-2.5 tnum">{rowMoney(r, r.balance_value)}</td>
                     <td className="px-3 py-2.5"><StatusBadge status={r.status} /></td>
                     {canWrite && (
                       <td className="px-3 py-2.5">
@@ -661,7 +699,7 @@ function PoPeriod({ start, end }: { start?: string | null; end?: string | null }
 
 /* ------------------------------------------------------- New / Edit PO modal */
 
-function POFormModal({
+export function POFormModal({
   customers,
   editPoId = null,
   onClose,
@@ -724,6 +762,12 @@ function POFormModal({
   const [taxSlabKey, setTaxSlabKey] = useState("");
   const [interState, setInterState] = useState(false);
   const [totalValue, setTotalValue] = useState("");
+  // 4 Dec 2026 — ₹ or $ PO, and one PO divided between employees.
+  const [currency, setCurrency] = useState<CurrencyCode>("INR");
+  const [shares, setShares] = useState<ShareRow[]>([]);
+  /** 5 Dec 2026: the shares fill themselves (PO value ÷ people) until someone types an amount. */
+  const [sharesAuto, setSharesAuto] = useState(true);
+  const [hasInvoices, setHasInvoices] = useState(false);
   const [projects, setProjects] = useState<any[]>([]);
   const [allocProjectId, setAllocProjectId] = useState("");
   const [allocAmount, setAllocAmount] = useState("");
@@ -775,6 +819,14 @@ function POFormModal({
         setTaxSlabKey(TAX_SLABS.includes(Number(slab) as (typeof TAX_SLABS)[number]) ? slab : "");
         setInterState(po.igst != null && Number(po.igst) > 0);
         setTotalValue(po.total_value != null ? String(po.total_value) : "");
+        setCurrency(currencyOf(po.currency));
+        setHasInvoices(Number(po.invoice_count || 0) > 0);
+        const savedShares: ShareRow[] = Array.isArray(po.employee_shares)
+          ? po.employee_shares.map((x: any) => ({ employee_id: String(x.employee_id), amount: String(x.amount) }))
+          : [];
+        setShares(savedShares);
+        // Saved amounts are a decision — never overwrite them by themselves.
+        setSharesAuto(savedShares.length === 0);
         const billId = po.billing_branch_id != null ? String(po.billing_branch_id) : "";
         const delId = po.delivery_branch_id != null ? String(po.delivery_branch_id) : "";
         setBillingId(billId);
@@ -912,6 +964,8 @@ function POFormModal({
       return;
     }
     if (total === undefined || total <= 0) { setErr("PO Value must be a positive number"); return; }
+    const shareErr = sharesProblem(shares, total);
+    if (shareErr) { setErr(shareErr); return; }
     setErr("");
     setBusy(true);
     try {
@@ -920,6 +974,10 @@ function POFormModal({
         po_type: poType,
         inter_state: interState,
         total_value: total,
+        currency,
+        employee_shares: shares
+          .filter((r) => r.employee_id && Number(r.amount) > 0)
+          .map((r) => ({ employee_id: Number(r.employee_id), amount: Number(r.amount) })),
       };
       if (!isEdit) payload.customer_id = Number(customerId);
       if (billingId) payload.billing_branch_id = Number(billingId);
@@ -1027,6 +1085,10 @@ function POFormModal({
       setErr("PO Value must be a positive number");
       return false;
     }
+    if (idx === commercialStepIdx) {
+      const e = sharesProblem(shares, totalN);
+      if (e) { setErr(e); return false; }
+    }
     return true;
   };
   const goToStep = (i: number) => {
@@ -1081,7 +1143,16 @@ function POFormModal({
   const deliveryAddressText = formatAddrForm(deliveryAddr);
   const contactName = contacts.find((c) => String(c.id) === contactId)?.name;
   const showGstCalc = slabN !== null && totalN !== undefined;
+  const zeroRated = isZeroRated(taxSlabKey);
+  const sharesSum = shares.reduce((t, r) => t + (Number(r.amount) > 0 ? Number(r.amount) : 0), 0);
+  const shareErr = sharesProblem(shares, totalN);
   const allocLocked = isEdit && hadExistingAlloc;
+  // 5 Dec 2026: amounts follow the PO value and the people picked until someone types one.
+  useEffect(() => {
+    if (!sharesAuto || !shares.length) return;
+    const next = autoShares(shares, totalN);
+    if (!sameShares(next, shares)) setShares(next);
+  }, [sharesAuto, shares, totalN]);
 
   // PO form redesign (8 Oct 2026): each step is grouped into labelled blocks
   // (`WizardGroup`), dates / terms / GST take one-tap picks, and the PO being
@@ -1111,7 +1182,7 @@ function POFormModal({
       {[
         { k: "Customer", v: customerName || "Not chosen" , ok: !!customerId },
         { k: "PO No.", v: poNumber.trim() || "—", ok: !!poNumber.trim() && !poNumberTaken },
-        { k: "PO value", v: totalN !== undefined && totalN > 0 ? inr(totalN) : "—", ok: totalN !== undefined && totalN > 0 },
+        { k: "PO value", v: totalN !== undefined && totalN > 0 ? fmtMoney(totalN, currency) : "—", ok: totalN !== undefined && totalN > 0 },
         { k: "Period", v: startDate || endDate ? `${startDate ? fmtDate(startDate) : "…"} → ${endDate ? fmtDate(endDate) : "…"}${periodMonths ? ` · ${periodMonths} mo` : ""}` : "—", ok: !!(startDate && endDate) },
       ].map((c) => (
         <div key={c.k} className="min-w-0">
@@ -1362,10 +1433,27 @@ function POFormModal({
       return (
         <div className="space-y-5">
           {liveStrip}
-          <WizardGroup icon={IndianRupee} title="PO value" accent="from-emerald-500 to-teal-600"
+          <WizardGroup icon={currency === "USD" ? DollarSign : IndianRupee} title="PO value" accent="from-emerald-500 to-teal-600"
             done={totalN !== undefined && totalN > 0}
             hint="The value BEFORE GST — invoices draw on it by their sub-total.">
-            <WizardField label="PO Type" required icon="hash" filled={!!poType}>
+            <WizardField label="Currency" required filled>
+              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="PO currency">
+                {CURRENCIES.map((c) => (
+                  <button key={c.code} type="button" role="radio" aria-checked={currency === c.code}
+                    disabled={isEdit && hasInvoices && currency !== c.code}
+                    title={isEdit && hasInvoices && currency !== c.code ? "Invoices exist on this PO — its currency cannot change" : c.hint}
+                    className={`${pickCls(currency === c.code)} disabled:cursor-not-allowed disabled:opacity-50`}
+                    onClick={() => setCurrency(c.code)}>{c.label}</button>
+                ))}
+              </div>
+              {currency === "USD" && (
+                <p className="mt-1.5 text-[11px] text-secondary">
+                  Every invoice on this PO is in $. Finance types the $ → ₹ rate when the tax invoice is generated;
+                  dashboards add it in ₹ at that rate.
+                </p>
+              )}
+            </WizardField>
+            <WizardField label="PO Type" required filled={!!poType}>
               <div className="flex flex-wrap gap-1.5">
                 {["Regular PO", "Open PO"].map((t) => (
                   <button key={t} type="button" className={pickCls(poType === t)} onClick={() => setPoType(t)}>{t}</button>
@@ -1375,7 +1463,7 @@ function POFormModal({
                 )}
               </div>
             </WizardField>
-            <WizardField label="PO Value (₹, before GST)" required icon="hash" filled={totalN !== undefined && totalN > 0}>
+            <WizardField label={`PO Value (${symbolOf(currency)}, before GST)`} required icon="hash" filled={totalN !== undefined && totalN > 0}>
               <input
                 type="number"
                 min={0}
@@ -1393,8 +1481,10 @@ function POFormModal({
           </WizardGroup>
 
           <WizardGroup icon={Percent} title="GST" accent="from-violet-500 to-indigo-600" done={!!taxSlabKey}
-            hint="Pick the slab; IGST for a customer in another state, else CGST + SGST.">
-            <WizardField label="Tax Slab (GST)" icon="hash" filled={!!taxSlabKey}>
+            hint={zeroRated
+              ? "GST 0 % — export of services under LUT: no CGST, SGST or IGST on any invoice of this PO."
+              : "Pick the slab; IGST for a customer in another state, else CGST + SGST."}>
+            <WizardField label="Tax Slab (GST)" filled={!!taxSlabKey}>
               <div className="flex flex-wrap gap-1.5">
                 {GST_SLAB_OPTIONS.map((o) => (
                   <button key={o.value} type="button" className={pickCls(taxSlabKey === o.value)}
@@ -1402,36 +1492,101 @@ function POFormModal({
                 ))}
               </div>
             </WizardField>
-            <WizardField label="Supply">
-              <div className="flex flex-wrap gap-1.5">
-                <button type="button" className={pickCls(!interState)} onClick={() => setInterState(false)}>Same state · CGST + SGST</button>
-                <button type="button" className={pickCls(interState)} onClick={() => setInterState(true)}>Inter-state · IGST</button>
+            {zeroRated ? (
+              <div className="rounded-card border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
+                <div className="font-bold">No tax on this PO's invoices</div>
+                <div className="mt-0.5">Each invoice prints "Supply meant for export of services under LUT without payment of IGST"
+                  with the LUT number from Settings ▸ Invoice.</div>
               </div>
-            </WizardField>
+            ) : (
+              <WizardField label="Supply">
+                <div className="flex flex-wrap gap-1.5">
+                  <button type="button" className={pickCls(!interState)} onClick={() => setInterState(false)}>Same state · CGST + SGST</button>
+                  <button type="button" className={pickCls(interState)} onClick={() => setInterState(true)}>Inter-state · IGST</button>
+                </div>
+              </WizardField>
+            )}
           </WizardGroup>
 
           {showGstCalc && (
             <div className="overflow-hidden rounded-card border border-subtle bg-surface-1 shadow-raised">
               <div className="grid grid-cols-2 gap-px bg-[color:var(--border-subtle,#e2e8f0)] sm:grid-cols-4">
                 {[
-                  { k: "Sub value", v: fmtAmt2(subValueAmt) },
-                  ...(interState
-                    ? [{ k: "IGST", v: fmtAmt2(gstAmt) }]
-                    : [{ k: "CGST", v: fmtAmt2(cgstAmt) }, { k: "SGST", v: fmtAmt2(sgstAmt) }]),
-                  { k: "GST total", v: fmtAmt2(gstAmt) },
+                  { k: "Sub value", v: fmtMoney(subValueAmt, currency) },
+                  ...(zeroRated
+                    ? [{ k: "GST", v: "0 % · LUT" }]
+                    : interState
+                      ? [{ k: "IGST", v: fmtMoney(gstAmt, currency) }]
+                      : [{ k: "CGST", v: fmtMoney(cgstAmt, currency) }, { k: "SGST", v: fmtMoney(sgstAmt, currency) }]),
+                  { k: "GST total", v: fmtMoney(gstAmt, currency) },
                 ].map((c) => (
                   <div key={c.k} className="bg-surface-1 px-3 py-2">
                     <div className="text-[10px] font-bold uppercase tracking-wide text-muted">{c.k}</div>
-                    <div className="font-semibold tabular-nums text-primary">₹ {c.v}</div>
+                    <div className="font-semibold tabular-nums text-primary">{c.v}</div>
                   </div>
                 ))}
               </div>
               <div className="flex items-center justify-between bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2.5 text-white">
                 <span className="text-xs font-bold uppercase tracking-wide">Total value incl. GST</span>
-                <span className="text-lg font-extrabold tabular-nums">₹ {fmtAmt2(totalWithGstAmt)}</span>
+                <span className="text-lg font-extrabold tabular-nums">{fmtMoney(totalWithGstAmt, currency)}</span>
               </div>
             </div>
           )}
+
+          <WizardGroup icon={Layers} title="Employees on this PO (optional)" accent="from-amber-500 to-orange-600" cols={1}
+            done={shares.length > 0 && !shareErr}
+            hint="One PO for several people? Give each person a share — their invoices draw only their share.">
+            {shares.length === 0 ? (
+              <button type="button" className={`${pickCls(false)} inline-flex items-center gap-1`}
+                onClick={() => { setSharesAuto(true); setShares([{ employee_id: employeeId || "", amount: "" }, { employee_id: "", amount: "" }]); }}>
+                <Plus size={14} aria-hidden /> Divide this PO between employees
+              </button>
+            ) : (
+              <div className="space-y-2">
+                {shares.map((row, i) => (
+                  <div key={i} className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_12rem_auto] sm:items-center">
+                    <SearchableSelect
+                      value={row.employee_id}
+                      options={employees}
+                      searchable
+                      placeholder={`Employee ${i + 1}…`}
+                      onChange={(v) => setShares((rs) => rs.map((r, j) => (j === i ? { ...r, employee_id: v } : r)))}
+                    />
+                    <div className="relative">
+                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted">{symbolOf(currency)}</span>
+                      <input type="number" min={0} step="0.01" className={`${inputCls} !pl-7 tabular-nums`}
+                        aria-label={`Share of employee ${i + 1}`} placeholder="0.00" value={row.amount}
+                        onChange={(e) => { setSharesAuto(false); setShares((rs) => rs.map((r, j) => (j === i ? { ...r, amount: e.target.value } : r))); }} />
+                    </div>
+                    <button type="button" className="rounded-control px-2 py-1 text-xs font-semibold text-danger hover:bg-danger-soft"
+                      onClick={() => setShares((rs) => rs.filter((_r, j) => j !== i))} aria-label={`Remove employee ${i + 1}`}>
+                      Remove
+                    </button>
+                  </div>
+                ))}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button type="button" className={`${pickCls(false)} inline-flex items-center gap-1`}
+                    onClick={() => setShares((rs) => [...rs, { employee_id: "", amount: "" }])}>
+                    <Plus size={14} aria-hidden /> Add employee
+                  </button>
+                  {totalN !== undefined && totalN > 0 && (sharesAuto ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                      <CheckCircle2 size={12} aria-hidden /> Split equally by itself — type an amount to change it
+                    </span>
+                  ) : (
+                    <button type="button" className={pickCls(false)} onClick={() => setSharesAuto(true)}>
+                      Split equally again
+                    </button>
+                  ))}
+                  <span className={`ml-auto text-xs font-semibold tabular-nums ${shareErr ? "text-danger" : "text-secondary"}`}>
+                    {fmtMoney(sharesSum, currency)} of {fmtMoney(totalN ?? 0, currency)} divided
+                    {!shareErr && totalN !== undefined && totalN - sharesSum > 0.005 ? ` · ${fmtMoney(totalN - sharesSum, currency)} not given to anyone` : ""}
+                  </span>
+                </div>
+                {shareErr && <p className="text-xs font-semibold text-danger">{shareErr}</p>}
+              </div>
+            )}
+          </WizardGroup>
 
           <WizardGroup icon={FileText} title="Payment terms" accent="from-sky-500 to-blue-600" cols={1}
             done={!!paymentTerms.trim()} hint="The due date of every invoice on this PO comes from here.">
@@ -1463,8 +1618,8 @@ function POFormModal({
             </div>
             <div className="text-right">
               <div className="text-[11px] font-bold uppercase tracking-wide text-white/80">PO value (before GST)</div>
-              <div className="text-2xl font-extrabold tabular-nums">{totalN !== undefined ? inr(totalN) : "—"}</div>
-              {showGstCalc && <div className="text-xs text-white/85">₹ {fmtAmt2(totalWithGstAmt)} incl. GST</div>}
+              <div className="text-2xl font-extrabold tabular-nums">{totalN !== undefined ? fmtMoney(totalN, currency) : "—"}</div>
+              {showGstCalc && <div className="text-xs text-white/85">{fmtMoney(totalWithGstAmt, currency)} incl. GST</div>}
             </div>
           </div>
           <div className="grid gap-x-8 px-5 py-4 text-sm md:grid-cols-2">
@@ -1472,10 +1627,20 @@ function POFormModal({
               {reviewRow("PO date", receivedDate ? fmtDate(receivedDate) : "—")}
               {reviewRow("Period", `${startDate ? fmtDate(startDate) : "—"} → ${endDate ? fmtDate(endDate) : "—"}${periodMonths ? ` (${periodMonths} mo)` : ""}`)}
               {reviewRow("Payment terms", paymentTerms.trim() || "—")}
-              {reviewRow("GST", taxSlabKey
-                ? `${GST_SLAB_OPTIONS.find((o) => o.value === taxSlabKey)?.label || `GST ${taxSlabKey}%`} · ${interState ? "IGST" : "CGST + SGST"}`
-                : "—")}
-              {showGstCalc && reviewRow("GST split", interState ? `IGST ₹ ${fmtAmt2(gstAmt)}` : `CGST ₹ ${fmtAmt2(cgstAmt)} + SGST ₹ ${fmtAmt2(sgstAmt)}`)}
+              {reviewRow("Currency", currency === "USD" ? "$ US Dollars" : "₹ Rupees")}
+              {reviewRow("GST", zeroRated
+                ? "0 % · export under LUT (no tax)"
+                : taxSlabKey
+                  ? `${GST_SLAB_OPTIONS.find((o) => o.value === taxSlabKey)?.label || `GST ${taxSlabKey}%`} · ${interState ? "IGST" : "CGST + SGST"}`
+                  : "—")}
+              {showGstCalc && !zeroRated && reviewRow("GST split", interState ? `IGST ${fmtMoney(gstAmt, currency)}` : `CGST ${fmtMoney(cgstAmt, currency)} + SGST ${fmtMoney(sgstAmt, currency)}`)}
+              {shares.length > 0 && reviewRow("Divided between", (
+                <span>{shares.filter((r) => r.employee_id).map((r) => (
+                  <span key={r.employee_id} className="block">
+                    {employees.find((e) => e.value === r.employee_id)?.label || `#${r.employee_id}`} · {fmtMoney(Number(r.amount) || 0, currency)}
+                  </span>
+                ))}</span>
+              ))}
             </dl>
             <dl>
               {reviewRow("Bill to", <span>{billingBranchName || "—"}{billingAddressText ? <span className="block text-xs font-normal text-muted">{billingAddressText}</span> : null}</span>)}
@@ -1595,6 +1760,7 @@ export function PODetailPage() {
   if (error) return <ErrorBox error={error} onRetry={load} />;
   if (!po) return <Spinner label="Loading purchase order…" />;
 
+  const money = (v: number | null | undefined) => fmtMoney(v, po.currency);
   const total = Number(po.total_value || 0);
   const consumed = Number(po.consumed_value || 0);
   const pct = total > 0 ? Math.min(100, Math.round((consumed / total) * 100)) : 0;
@@ -1627,8 +1793,8 @@ export function PODetailPage() {
 
   const allocCols: Column<any>[] = [
     { key: "project_name", label: "Project", render: (r) => r.project_name || `#${r.project_id}` },
-    { key: "allocated_amount", label: "Allocated", render: (r) => inr(r.allocated_amount) },
-    { key: "consumed_amount", label: "Consumed", render: (r) => inr(r.consumed_amount) },
+    { key: "allocated_amount", label: "Allocated", render: (r) => money(r.allocated_amount) },
+    { key: "consumed_amount", label: "Consumed", render: (r) => money(r.consumed_amount) },
     // Recorded at allocation time (26 Aug 2026) — replaced the PO-header field.
     { key: "contact_person_name", label: "Contact person", render: (r) => r.contact_person_name || "—" },
     { key: "hsn_sac", label: "HSN/SAC", render: (r) => r.hsn_sac || "—" },
@@ -1639,9 +1805,9 @@ export function PODetailPage() {
     { key: "project_title", label: "Project", render: (r) => r.project_title || "—" },
     { key: "timesheet_period", label: "Period", render: (r) => r.timesheet_period || "—" },
     { key: "invoice_date", label: "Date", render: (r) => fmtDate(r.invoice_date) },
-    { key: "grand_total", label: "Grand Total", render: (r) => inr(r.grand_total) },
-    { key: "paid_amount", label: "Paid", render: (r) => inr(r.paid_amount) },
-    { key: "balance_amount", label: "Balance", render: (r) => inr(r.balance_amount ?? r.bank_receivables) },
+    { key: "grand_total", label: "Grand Total", render: (r) => money(r.grand_total) },
+    { key: "paid_amount", label: "Paid", render: (r) => money(r.paid_amount) },
+    { key: "balance_amount", label: "Balance", render: (r) => money(r.balance_amount ?? r.bank_receivables) },
     { key: "payment_status", label: "Status",
       render: (r) => r.kind === "Proforma"
         ? <ProformaKindBadge returned={!!r.returned_at} />
@@ -1658,8 +1824,8 @@ export function PODetailPage() {
         subtitle={<span className="inline-flex flex-wrap items-center gap-2"><StatusBadge status={po.status} />
           <span>{customerName || customers[po.customer_id] || `Customer #${po.customer_id}`}</span></span>}
         stats={[
-          { label: "total value", value: inr(po.total_value) },
-          ...(po.balance_value != null ? [{ label: "balance", value: inr(po.balance_value) }] : []),
+          { label: "total value", value: money(po.total_value) },
+          ...(po.balance_value != null ? [{ label: "balance", value: money(po.balance_value) }] : []),
           ...(po.end_date ? [{ label: "ends", value: fmtDate(po.end_date) }] : []),
         ]}
         actions={canWrite && po.status !== "Cancelled" ? (
@@ -1711,10 +1877,11 @@ export function PODetailPage() {
           <InfoItem label="PO Date">{fmtDate(po.received_date)}</InfoItem>
           <InfoItem label="PO Start Date">{fmtDate(po.start_date)}</InfoItem>
           <InfoItem label="PO End Date">{fmtDate(po.end_date)}</InfoItem>
-          <InfoItem label="Tax slab">{po.tax_slab != null ? `${po.tax_slab}%` : "—"}</InfoItem>
-          <InfoItem label="Total value" numeric>{inr(po.total_value)}</InfoItem>
-          <InfoItem label="Consumed" numeric>{inr(po.consumed_value)}</InfoItem>
-          <InfoItem label="Balance" numeric>{inr(po.balance_value)}</InfoItem>
+          <InfoItem label="Tax slab">{po.zero_rated ? "0 % · export under LUT" : po.tax_slab != null ? `${po.tax_slab}%` : "—"}</InfoItem>
+          <InfoItem label="Currency">{isForeign(po.currency) ? "$ US Dollars" : "₹ Rupees"}</InfoItem>
+          <InfoItem label="Total value" numeric>{money(po.total_value)}</InfoItem>
+          <InfoItem label="Consumed" numeric>{money(po.consumed_value)}</InfoItem>
+          <InfoItem label="Balance" numeric>{money(po.balance_value)}</InfoItem>
           <InfoItem label="Invoices" numeric>{po.invoice_count ?? invoices.length}</InfoItem>
           <InfoItem label="Contact">{po.contact?.name || "—"}</InfoItem>
           <InfoItem label="Billing branch">
@@ -1727,7 +1894,9 @@ export function PODetailPage() {
           </InfoItem>
         </div>
         <div className="mt-4 flex flex-wrap gap-1.5">
-          {po.igst != null && Number(po.igst) > 0 ? (
+          {po.zero_rated ? (
+            <GstChip label="GST" value="0 % · LUT, no tax" />
+          ) : po.igst != null && Number(po.igst) > 0 ? (
             <GstChip label="IGST" value={`${po.igst}%`} />
           ) : po.tax_slab != null ? (
             <>
@@ -1746,7 +1915,7 @@ export function PODetailPage() {
         <div className="mt-4">
           <div className="flex justify-between text-xs font-semibold text-muted">
             <span>Consumption</span>
-            <span>{pct}% ({inr(consumed)} of {inr(total)})</span>
+            <span>{pct}% ({money(consumed)} of {money(total)})</span>
           </div>
           <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-surface-2">
             <div
@@ -1760,19 +1929,45 @@ export function PODetailPage() {
       {commercial && (
         <Card title="Commercial">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4">
-            <InfoItem label="PO value" numeric>{inr(commercial.po_value)}</InfoItem>
+            <InfoItem label="PO value" numeric>{money(commercial.po_value)}</InfoItem>
             <InfoItem label="Tax slab">{commercial.tax_slab != null ? `${commercial.tax_slab}%` : "—"}</InfoItem>
-            <InfoItem label="Sub total" numeric>{inr(commercial.sub_total)}</InfoItem>
-            <InfoItem label="Tax" numeric>{inr(commercial.tax_amount)}</InfoItem>
-            <InfoItem label="Grand total" numeric>{inr(commercial.grand_total)}</InfoItem>
+            <InfoItem label="Sub total" numeric>{money(commercial.sub_total)}</InfoItem>
+            <InfoItem label="Tax" numeric>{money(commercial.tax_amount)}</InfoItem>
+            <InfoItem label="Grand total" numeric>{money(commercial.grand_total)}</InfoItem>
             {Number(commercial.igst_amount || 0) > 0 ? (
-              <InfoItem label="IGST" numeric>{inr(commercial.igst_amount)}</InfoItem>
+              <InfoItem label="IGST" numeric>{money(commercial.igst_amount)}</InfoItem>
             ) : (
               <>
-                <InfoItem label="SGST" numeric>{inr(commercial.sgst_amount)}</InfoItem>
-                <InfoItem label="CGST" numeric>{inr(commercial.cgst_amount)}</InfoItem>
+                <InfoItem label="SGST" numeric>{money(commercial.sgst_amount)}</InfoItem>
+                <InfoItem label="CGST" numeric>{money(commercial.cgst_amount)}</InfoItem>
               </>
             )}
+          </div>
+        </Card>
+      )}
+
+      {(po.employee_shares || []).length > 0 && (
+        <Card title="Divided between employees">
+          <div className="space-y-3">
+            {(po.employee_shares || []).map((sh: any) => {
+              const used = Number(sh.consumed_amount || 0);
+              const amt = Number(sh.amount || 0);
+              const p = amt > 0 ? Math.min(100, Math.round((used / amt) * 100)) : 0;
+              return (
+                <div key={sh.id} className="rounded-card border border-subtle bg-surface-1 px-4 py-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                    <CrmLink to={`employees/${sh.employee_id}`} className="font-semibold text-primary hover:underline">{sh.employee_name}</CrmLink>
+                    <span className="tabular-nums text-secondary">
+                      {money(used)} invoiced of {money(amt)} · <span className="font-semibold text-primary">{money(sh.balance)} left</span>
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-surface-2" aria-hidden>
+                    <div className={`h-full ${p >= 100 ? "bg-rose-500" : p >= 80 ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${p}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+            <p className="text-xs text-muted">An invoice from a person's timesheet draws only their share; the PO balance moves as usual.</p>
           </div>
         </Card>
       )}
@@ -2426,9 +2621,9 @@ export function InvoicesPage({ embedded = false }: { embedded?: boolean } = {}) 
     { key: "po", label: "PO", render: (r) => (r.po_id ? pos[r.po_id] || `#${r.po_id}` : "—") },
     { key: "invoice_date", label: "Invoice Date", render: (r) => fmtDate(r.invoice_date) },
     { key: "due_date", label: "Due Date", render: (r) => fmtDate(r.due_date) },
-    { key: "grand_total", label: "Grand Total", render: (r) => inr(r.grand_total) },
-    { key: "paid_amount", label: "Paid", render: (r) => inr(r.paid_amount) },
-    { key: "balance_amount", label: "Balance", render: (r) => inr(r.balance_amount) },
+    { key: "grand_total", label: "Grand Total", render: (r) => rowMoney(r, r.grand_total) },
+    { key: "paid_amount", label: "Paid", render: (r) => rowMoney(r, r.paid_amount) },
+    { key: "balance_amount", label: "Balance", render: (r) => rowMoney(r, r.balance_amount) },
     { key: "payment_status", label: "Status",
       render: (r) => r.status_key
         ? <InvoiceStatusChip statusKey={r.status_key} label={r.status_label} daysLate={r.days_late} />
@@ -3045,6 +3240,8 @@ export function InvoiceDetailPage() {
   const canWriteRole = useHasRole("Finance");
   const canWrite = useCanAct("invoices", "edit", canWriteRole);
   const [inv, setInv] = useState<any | null>(null);
+  // 0173 — a dollar invoice prints in $; rupee invoices keep ₹ formatting.
+  const money = (v: number | null | undefined) => (isForeign(inv?.currency) ? fmtMoney(v, inv?.currency) : inr(v));
   const [error, setError] = useState("");
   const [pdfBusy, setPdfBusy] = useState(false);
   const [taxPdfBusy, setTaxPdfBusy] = useState(false);
@@ -3255,7 +3452,7 @@ export function InvoiceDetailPage() {
 
   const paymentCols: Column<any>[] = [
     { key: "payment_date", label: "Date", render: (r) => fmtDate(r.payment_date) },
-    { key: "amount", label: "Amount", render: (r) => inr(r.amount) },
+    { key: "amount", label: "Amount", render: (r) => money(r.amount) },
     {
       key: "_paid_for", label: "Paid for",
       render: (r) => {
@@ -3310,8 +3507,10 @@ export function InvoiceDetailPage() {
           // The month the WORK was done (20 Oct 2026, user ask: "show which month
           // this invoice is") — the timesheet's month, else the invoice date.
           ...(inv.month_label ? [{ label: inv.period_label ? `work · ${inv.period_label}` : "work month", value: inv.month_label }] : []),
-          ...(inv.grand_total != null ? [{ label: "grand total", value: inr(inv.grand_total) }] : []),
-          ...(!isProforma && inv.balance_amount != null ? [{ label: "balance", value: inr(inv.balance_amount) }] : []),
+          ...(inv.grand_total != null ? [{ label: "grand total", value: money(inv.grand_total) }] : []),
+          ...(isForeign(inv.currency) && inv.exchange_rate
+            ? [{ label: `in ₹ at ₹${Number(inv.exchange_rate)} / $`, value: fmtMoney(inv.grand_total_inr ?? null, "INR") }] : []),
+          ...(!isProforma && inv.balance_amount != null ? [{ label: "balance", value: money(inv.balance_amount) }] : []),
           ...(inv.invoice_date ? [{ label: "dated", value: fmtDate(inv.invoice_date) }] : []),
         ]}
         actions={
@@ -3379,6 +3578,7 @@ export function InvoiceDetailPage() {
       {isProforma && <ProformaBanner inv={inv} />}
       {proformaModal === "convert" && (
         <ConvertProformaModal invoiceId={inv.id} invoiceDate={inv.invoice_date} roundOff={inv.round_off != null}
+          currency={inv.currency} grandTotal={Number(inv.grand_total || 0)}
           onClose={() => setProformaModal(null)} onDone={load} notify={showToast} />
       )}
       {proformaModal === "return" && (
@@ -3430,10 +3630,15 @@ export function InvoiceDetailPage() {
             <InfoItem label="Invoice date">{fmtDate(inv.invoice_date)}</InfoItem>
             <InfoItem label="Due date">{fmtDate(inv.due_date)}</InfoItem>
             <InfoItem label="State code">{stateLabel}</InfoItem>
+            {isForeign(inv.currency) && (
+              <InfoItem label="Currency">
+                $ US Dollars{inv.exchange_rate ? ` · ₹${Number(inv.exchange_rate)} per $` : isProforma ? " · rate typed when Finance generates it" : " · no rate"}
+              </InfoItem>
+            )}
           </div>
           {gst && (
             <div className="mt-4 border-t border-subtle pt-4">
-              <InvoiceGstSection gst={gst} />
+              <InvoiceGstSection gst={gst} currency={inv.currency} zeroRated={!!inv.zero_rated} lut={inv.lut} />
             </div>
           )}
         </Card>
@@ -3441,32 +3646,32 @@ export function InvoiceDetailPage() {
         <section className="flex flex-col overflow-hidden rounded-card border border-subtle bg-surface-1 shadow-raised" aria-label="Amounts">
           <div className={`px-4 py-4 text-white ${isProforma ? "bg-gradient-to-br from-amber-500 to-orange-600" : "bg-gradient-to-br from-indigo-600 via-violet-600 to-fuchsia-600"}`}>
             <div className="text-[11px] font-bold uppercase tracking-wide text-white/80">Grand total</div>
-            <div className="mt-0.5 text-2xl font-extrabold tabular-nums">{formatGstInr(displayGrand)}</div>
-            <div className="mt-1 text-xs text-white/85">incl. GST {formatGstInr(displayTax)}</div>
+            <div className="mt-0.5 text-2xl font-extrabold tabular-nums">{money(displayGrand)}</div>
+            <div className="mt-1 text-xs text-white/85">incl. GST {money(displayTax)}</div>
           </div>
           <dl className="grid grid-cols-2 gap-x-3 gap-y-2 px-4 py-3 text-sm">
             <dt className="text-muted">Sub-total</dt>
-            <dd className="text-right font-semibold tabular-nums text-primary">{inr(gst != null ? (gst.subtotal ?? gst.sub_total) : inv.sub_total)}</dd>
+            <dd className="text-right font-semibold tabular-nums text-primary">{money(gst != null ? (gst.subtotal ?? gst.sub_total) : inv.sub_total)}</dd>
             <dt className="text-muted">GST</dt>
-            <dd className="text-right font-semibold tabular-nums text-primary">{formatGstInr(displayTax)}</dd>
+            <dd className="text-right font-semibold tabular-nums text-primary">{money(displayTax)}</dd>
             {!isProforma && (
               <>
                 <dt className="text-muted">Paid</dt>
-                <dd className="text-right font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">{inr(paid)}</dd>
+                <dd className="text-right font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">{money(paid)}</dd>
                 {Number(inv.tds_deducted || 0) > 0 && (
                   <>
                     <dt className="text-muted">TDS</dt>
-                    <dd className="text-right font-semibold tabular-nums text-amber-700 dark:text-amber-300">{inr(inv.tds_deducted)}</dd>
+                    <dd className="text-right font-semibold tabular-nums text-amber-700 dark:text-amber-300">{money(inv.tds_deducted)}</dd>
                   </>
                 )}
                 {settledAdj > 0 && (
                   <>
                     <dt className="text-muted" title={inv.settlement?.reason || ""}>Settled (adjusted)</dt>
-                    <dd className="text-right font-semibold tabular-nums text-violet-700 dark:text-violet-300">{inr(settledAdj)}</dd>
+                    <dd className="text-right font-semibold tabular-nums text-violet-700 dark:text-violet-300">{money(settledAdj)}</dd>
                   </>
                 )}
                 <dt className="font-semibold text-primary">Balance</dt>
-                <dd className="text-right text-base font-extrabold tabular-nums text-primary">{formatGstInr(displayBalance)}</dd>
+                <dd className="text-right text-base font-extrabold tabular-nums text-primary">{money(displayBalance)}</dd>
               </>
             )}
           </dl>
@@ -3496,7 +3701,7 @@ export function InvoiceDetailPage() {
               {inv.can_settle ? (
                 <button type="button" className={btnSecondary} onClick={() => setSettleMode("settle")}
                   title="Adjust the small balance left and mark the invoice Paid (not counted as cash)">
-                  <CheckCircle2 size={15} /> Settle in full ({inr(paymentBalance)})
+                  <CheckCircle2 size={15} /> Settle in full ({money(paymentBalance)})
                 </button>
               ) : (
                 <button type="button" className={btnSecondary} onClick={() => setSettleMode("undo")}>
@@ -3543,12 +3748,12 @@ export function InvoiceDetailPage() {
         <Card title="TDS deducted by the customer">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-5">
             <InfoItem label="TDS" numeric>
-              {inr(tds.tds_amount)}
+              {money(tds.tds_amount)}
               {(tds.tds_rate != null || tds.tds_base === "received") && <span className="block text-xs font-normal text-muted">{tdsBasisText(tds)}</span>}
             </InfoItem>
             <InfoItem label="Section">{tds.section || "—"}</InfoItem>
-            <InfoItem label="Received (Form 16A)" numeric>{inr(tds.tds_paid)}</InfoItem>
-            <InfoItem label="Pending from client" numeric>{inr(tds.tds_balance)}</InfoItem>
+            <InfoItem label="Received (Form 16A)" numeric>{money(tds.tds_paid)}</InfoItem>
+            <InfoItem label="Pending from client" numeric>{money(tds.tds_balance)}</InfoItem>
             <InfoItem label="Status">
               <TdsChip tds={tds as TdsInfo} onClick={() => setShowTds(true)} />
             </InfoItem>

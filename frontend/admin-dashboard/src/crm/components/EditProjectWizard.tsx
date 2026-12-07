@@ -17,13 +17,15 @@ import {
   BILLING_MODELS, MILESTONE_PICKS, billingModelOf, draftsProblem, draftsTotal, filledDrafts, newDraft, splitContract,
   type BillingModel, type MilestoneDraft,
 } from "../lib/milestones";
-import { num, rupees } from "../lib/billingPlan";
+import { num } from "../lib/billingPlan";
 import { useActiveCustomers } from "../lib/activeCustomers";
 import { crmDelete, crmGet, crmPost, crmPut } from "../api";
 import { ConfirmModal, btnSecondary, inputCls } from "./ui";
 import { SearchableSelect } from "./SearchableSelect";
 import { type ProjectClosure } from "./ProjectClosure";
 import { ProjectStartDateBody } from "./ProjectStartDate";
+import { ProjectTeamStep } from "./ProjectTeamStep";
+import { CURRENCIES, currencyOf, fmtMoney, symbolOf, type CurrencyCode } from "../lib/currency";
 import { BILLING_UNITS, BILLING_UNIT_REQUIRED } from "../lib/billingUnits";
 import {
   SectionHeaderBanner,
@@ -62,6 +64,8 @@ export type ProjectWizardInitial = {
   status: string;
   /** "TM" (timesheets) or "SOW" (milestones) — 0167. */
   billing_model?: string | null;
+  /** INR | USD — the currency the project bills in (0174). */
+  currency?: string | null;
   customer_id?: number;
   customer_name?: string | null;
   branch_id?: number | null;
@@ -94,7 +98,7 @@ export type ProjectWizardInitial = {
 type BranchOption = { id: number; branch_name: string };
 
 type SectionDef = {
-  key: PolicySectionKey | "projectDetails" | "projectDates" | "mapEmployees" | "billingType" | "milestones";
+  key: PolicySectionKey | "projectDetails" | "projectDates" | "mapEmployees" | "billingType" | "milestones" | "team";
   title: string;
   description: string;
   icon: React.ReactNode;
@@ -157,6 +161,14 @@ const BILLING_TYPE_SECTION: SectionDef = {
   title: "How the project is billed",
   description: "T&M bills from timesheets; SOW bills by milestone with no timesheets.",
   icon: <Layers size={18} />,
+};
+
+/** Edit only (5 Dec 2026): the team — change the person on an assignment, add, remove. */
+const TEAM_SECTION: SectionDef = {
+  key: "team",
+  title: "Team",
+  description: "Who works on the project — change a wrongly mapped employee, add or remove people.",
+  icon: <Users size={18} />,
 };
 
 /** Create, SOW only (30 Nov 2026): the milestones Sales agreed with the customer. */
@@ -359,6 +371,9 @@ function ProjectWizard({
   const savedModel = billingModelOf(initial?.billing_model);
   const [billingModel, setBillingModel] = useState<BillingModel>(savedModel);
   const isSow = billingModel === "SOW";
+  // 5 Dec 2026 (0174): the currency the project bills in — rates are in it.
+  const savedCurrency: CurrencyCode = currencyOf(initial?.currency);
+  const [currency, setCurrency] = useState<CurrencyCode>(savedCurrency);
   const [msRows, setMsRows] = useState<MilestoneDraft[]>([newDraft(), newDraft()]);
   const [contractValue, setContractValue] = useState("");
   const [splitHow, setSplitHow] = useState("3");
@@ -368,8 +383,8 @@ function ProjectWizard({
         ? [CREATE_DETAILS_SECTION, MILESTONES_SECTION, MAP_EMPLOYEES_SECTION]
         : [CREATE_DETAILS_SECTION, ...POLICY_SECTION_DEFS, MAP_EMPLOYEES_SECTION])
       : (isSow
-        ? [BILLING_TYPE_SECTION, EDIT_DATES_SECTION]
-        : [BILLING_TYPE_SECTION, EDIT_DATES_SECTION, ...POLICY_SECTION_DEFS])),
+        ? [BILLING_TYPE_SECTION, TEAM_SECTION, EDIT_DATES_SECTION]
+        : [BILLING_TYPE_SECTION, TEAM_SECTION, EDIT_DATES_SECTION, ...POLICY_SECTION_DEFS])),
     [isCreate, isSow],
   );
 
@@ -386,9 +401,10 @@ function ProjectWizard({
     // while showing fine on the Employees tab. Active names sort first;
     // relieved ones are labelled so a mapping to them is a conscious choice.
     import("../lib/fetchAllMaster").then(({ fetchAllMaster }) =>
-      fetchAllMaster<any>("/api/employees")
+      // Only WORKING people (Employees tab ▸ Working) can be mapped — 5 Dec 2026.
+      fetchAllMaster<any>("/api/employees?is_active=true")
         .then((rows) => setEmpOptions(
-          rows
+          rows.filter((e: any) => e.is_active !== false)
             .sort((a: any, b: any) => Number(b.is_active) - Number(a.is_active))
             .map((e: any) => ({
               id: e.id,
@@ -478,6 +494,7 @@ function ProjectWizard({
         setName(p.name || "");
         setStatus(p.status || "Active");
         if (p.customer_id != null) setCustomerId(String(p.customer_id));
+        setCurrency(currencyOf(p.currency));
         if (p.branch_id != null) setBranchId(String(p.branch_id));
         setPol(polFromInitial(p));
       })
@@ -515,6 +532,8 @@ function ProjectWizard({
     switch (key) {
       case "projectDates":
         return "complete"; // optional — saves on its own
+      case "team":
+        return "complete"; // saves on its own
       case "billingType":
         return "complete";
       case "milestones": {
@@ -700,6 +719,7 @@ function ProjectWizard({
           recurring_billing: policy.recurring_billing,
           branch_id: Number(branchId) || null,
           billing_model: billingModel,
+          currency,
         };
         if (pol.holidays_billable) body.holidays_billable = true;
         if (pol.weekoff_billable) body.weekoff_billable = true;
@@ -793,6 +813,7 @@ function ProjectWizard({
           status,
           branch_id: Number(branchId) || null,
           billing_model: billingModel,
+          ...(currency !== savedCurrency ? { currency } : {}),
           ...(isSow ? {} : policy),
         });
         if (!isSow) await syncLeavePolicies(projectId);
@@ -1112,9 +1133,9 @@ function ProjectWizard({
                         onChange={(e) => setEmpRow(i, { onboarding: e.target.value })} />
                     </WizardField>
                     {!isSow && (<>
-                    <WizardField label="Billing rate (₹)" required={!!r.employeeId} error={errors[`emp_rate_${i}`]} filled={Number(r.rate) > 0}>
+                    <WizardField label={`Billing rate (${symbolOf(currency)})`} required={!!r.employeeId} error={errors[`emp_rate_${i}`]} filled={Number(r.rate) > 0}>
                       <input type="number" min={0} step="0.01" className={inputCls} value={r.rate}
-                        placeholder="e.g. 85000"
+                        placeholder={currency === "USD" ? "e.g. 60" : "e.g. 85000"}
                         onChange={(e) => setEmpRow(i, { rate: e.target.value })} />
                     </WizardField>
                     <WizardField label="Rate is priced per" required={!!r.employeeId}
@@ -1161,10 +1182,23 @@ function ProjectWizard({
             </WizardGroup>
           </div>
         );
+      case "team":
+        return projectId != null ? (
+          <ProjectTeamStep projectId={projectId} currency={currency} isSow={isSow} notify={notify}
+            onChanged={onDatesChanged} />
+        ) : null;
       case "billingType":
         return (
           <div className="space-y-4">
             <BillingModelChooser value={billingModel} onChange={setBillingModel} />
+            <ProjectCurrencyChooser value={currency} onChange={setCurrency} />
+            {currency !== savedCurrency && (
+              <p className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+                <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
+                After saving, the team&rsquo;s rates are read in {currency === "USD" ? "US dollars" : "rupees"} and invoices draw {currency} POs only.
+                The rate numbers are not converted — check them on the Team step. Refused once an invoice exists on the project.
+              </p>
+            )}
             {billingModel !== savedModel && (
               <p className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
                 <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
@@ -1179,12 +1213,13 @@ function ProjectWizard({
         return (
           <MilestonesStep rows={msRows} setRows={setMsRows} error={errors.ms}
             contractValue={contractValue} setContractValue={setContractValue}
-            splitHow={splitHow} setSplitHow={setSplitHow} />
+            splitHow={splitHow} setSplitHow={setSplitHow} currency={currency} />
         );
       case "projectDetails":
         return (
           <div className="space-y-4">
             <BillingModelChooser value={billingModel} onChange={setBillingModel} />
+            <ProjectCurrencyChooser value={currency} onChange={setCurrency} />
             <WizardGroup
               icon={FolderKanban}
               title="Name the project"
@@ -1547,8 +1582,52 @@ export function BillingModelChooser({ value, onChange }: { value: BillingModel; 
   );
 }
 
+/** The project's currency (5 Dec 2026) — the same ₹ / $ choice as the PO form. */
+export function ProjectCurrencyChooser({ value, onChange }: { value: CurrencyCode; onChange: (v: CurrencyCode) => void }) {
+  return (
+    <section className="rounded-2xl border border-[color:var(--wiz-border)] bg-[color:var(--wiz-bg)] p-4 sm:p-5">
+      <header className="mb-3 flex items-center gap-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-emerald-500 to-sky-600 text-base font-extrabold text-[#fff] shadow">
+          {symbolOf(value)}
+        </span>
+        <div>
+          <h3 className="text-sm font-bold text-[color:var(--wiz-text)]">Which currency does the project bill in?</h3>
+          <p className="text-xs text-[color:var(--wiz-muted)]">The team&rsquo;s billing rates are in it, and its invoices draw POs of the same currency.</p>
+        </div>
+      </header>
+      <div role="radiogroup" aria-label="Project currency" className="grid gap-3 sm:grid-cols-2">
+        {CURRENCIES.map((c) => {
+          const on = value === c.code;
+          return (
+            <button key={c.code} type="button" role="radio" aria-checked={on} onClick={() => onChange(c.code)}
+              className={`flex items-center gap-3 rounded-2xl border p-3 text-left transition-shadow duration-micro ${on
+                ? "border-transparent bg-[color:var(--wiz-elevated)] shadow-raised ring-2 ring-emerald-500"
+                : "border-[color:var(--wiz-border)] bg-[color:var(--wiz-elevated)] hover:shadow-raised"}`}>
+              <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl text-lg font-extrabold ${on
+                ? "bg-gradient-to-br from-emerald-500 to-teal-600 text-[#fff]" : "bg-[color:var(--wiz-bg)] text-[color:var(--wiz-text)]"}`}>
+                {c.symbol}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-bold text-[color:var(--wiz-text)]">{c.label}</span>
+                <span className="block text-xs text-[color:var(--wiz-muted)]">
+                  {c.code === "USD" ? "Rates in $ — e.g. VinFast; invoices in dollars" : "Rates in ₹ — every Indian customer"}
+                </span>
+              </span>
+              <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full ring-2 ${on
+                ? "bg-emerald-600 text-[#fff] ring-emerald-600" : "ring-[color:var(--wiz-border)]"}`}>
+                {on ? <Check size={14} aria-hidden /> : null}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 /** Create a SOW project: its milestones, optional — the Milestones tab takes more later. */
-function MilestonesStep({ rows, setRows, error, contractValue, setContractValue, splitHow, setSplitHow }: {
+function MilestonesStep({ rows, setRows, error, contractValue, setContractValue, splitHow, setSplitHow, currency = "INR" }: {
+  currency?: string;
   rows: MilestoneDraft[];
   setRows: React.Dispatch<React.SetStateAction<MilestoneDraft[]>>;
   error?: string;
@@ -1572,7 +1651,7 @@ function MilestonesStep({ rows, setRows, error, contractValue, setContractValue,
         hint="Type the contract value and split it — equal parts, or by % like 30, 40, 30">
         <div className="flex flex-wrap items-end gap-3">
           <label className="block">
-            <span className="mb-1 block text-xs font-semibold text-[color:var(--wiz-muted)]">Contract value before GST (₹)</span>
+            <span className="mb-1 block text-xs font-semibold text-[color:var(--wiz-muted)]">Contract value before GST ({symbolOf(currency)})</span>
             <input className={`${inputCls} !w-52`} inputMode="decimal" value={contractValue} placeholder="e.g. 1200000"
               onChange={(e) => setContractValue(e.target.value)} />
           </label>
@@ -1599,7 +1678,7 @@ function MilestonesStep({ rows, setRows, error, contractValue, setContractValue,
 
       <WizardGroup icon={Flag} title="Milestones" cols={1} accent="from-teal-500 to-emerald-600"
         done={filledDrafts(rows).length > 0 && !draftsProblem(rows)}
-        hint={`${filledDrafts(rows).length} milestone${filledDrafts(rows).length === 1 ? "" : "s"} · ${rupees(total)} before GST${value > 0 && Math.abs(value - total) > 0.005 ? ` · contract ${rupees(value)}` : ""}`}>
+        hint={`${filledDrafts(rows).length} milestone${filledDrafts(rows).length === 1 ? "" : "s"} · ${fmtMoney(total, currency)} before GST${value > 0 && Math.abs(value - total) > 0.005 ? ` · contract ${fmtMoney(value, currency)}` : ""}`}>
         <div className="space-y-2.5">
           {rows.map((r, i) => (
             <div key={r.key} className="grid items-start gap-2 rounded-xl border border-[color:var(--wiz-border)] bg-[color:var(--wiz-elevated)] p-3 sm:grid-cols-[2rem_minmax(0,1fr)_10rem_11rem_2rem]">
@@ -1619,7 +1698,7 @@ function MilestonesStep({ rows, setRows, error, contractValue, setContractValue,
               <input type="date" className={inputCls} value={r.planned_date} aria-label={`Milestone ${i + 1} — due date`}
                 onChange={(e) => setRow(r.key, { planned_date: e.target.value })} />
               <div className="relative">
-                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-muted">₹</span>
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-muted">{symbolOf(currency)}</span>
                 <input className={`${inputCls} !pl-7 font-semibold`} inputMode="decimal" value={r.amount}
                   aria-label={`Milestone ${i + 1} — amount before GST`} placeholder="Amount before GST"
                   onChange={(e) => setRow(r.key, { amount: e.target.value })} />

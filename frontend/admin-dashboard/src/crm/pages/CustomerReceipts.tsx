@@ -633,6 +633,8 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
   const pickList = useActiveCustomers(customerId, { includeInactive: showInactive });
   const [receivedDate, setReceivedDate] = useState(() => isoDay(0));
   const [amount, setAmount] = useState("");
+  /* 0173 — ₹ or $: a dollar credit pays only dollar invoices (VinFast). */
+  const [currency, setCurrency] = useState<"INR" | "USD">("INR");
   /* Part of the credit for an earlier financial year (20 Nov 2026, Finance ask):
      set aside, never mapped — only the current-year part is counted here. */
   const [priorOn, setPriorOn] = useState(false);
@@ -707,10 +709,17 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
   const visibleOptions = useMemo(() => {
     const q = invQuery.trim().toLowerCase();
     return branchOptions.filter((o) => selected.has(o.id) || (
-      (!invMonth || o.month === invMonth)
+      String(o.currency || "INR").toUpperCase() === currency
+      && (!invMonth || o.month === invMonth)
       && (!q || [o.invoice_number, o.employee_name, o.project_name, o.month_label]
         .filter(Boolean).join(" ").toLowerCase().includes(q))));
-  }, [branchOptions, invQuery, invMonth, selected]);
+  }, [branchOptions, invQuery, invMonth, selected, currency]);
+  // 0173 — a customer whose open invoices are all in $ (VinFast) starts in $.
+  useEffect(() => {
+    if (!branchOptions.length) return;
+    const curs = new Set(branchOptions.map((o) => String(o.currency || "INR").toUpperCase()));
+    if (curs.size === 1) setCurrency(curs.has("USD") ? "USD" : "INR");
+  }, [branchOptions]);
 
   useEffect(() => {
     setSelected(new Set());
@@ -793,7 +802,7 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
     setBusy(true);
     try {
       const res = await crmPost("/api/customer-receipts", {
-        customer_id: Number(customerId), received_date: receivedDate, amount: gross,
+        customer_id: Number(customerId), received_date: receivedDate, amount: gross, currency,
         prior_period_amount: prior > 0 ? prior : null,
         prior_period_note: prior > 0 ? (priorNote.trim() || null) : null,
         branch_id: branchKey && branchKey !== "none" ? Number(branchKey) : null,
@@ -854,7 +863,16 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
                 </>
               )}
               <label className="block">
-                <span className="mb-1 block text-xs font-semibold text-secondary">Amount received (₹) *</span>
+                <span className="mb-1 flex items-center justify-between gap-2 text-xs font-semibold text-secondary">
+                  <span>Amount received ({currency === "USD" ? "$" : "₹"}) *</span>
+                  <span className="inline-flex overflow-hidden rounded-full border border-subtle" role="radiogroup" aria-label="Currency">
+                    {(["INR", "USD"] as const).map((c) => (
+                      <button key={c} type="button" role="radio" aria-checked={currency === c}
+                        className={`px-2 py-0.5 text-[11px] font-bold ${currency === c ? "bg-brand-600 text-white" : "text-secondary hover:bg-surface-2"}`}
+                        onClick={() => setCurrency(c)}>{c === "USD" ? "$ USD" : "₹ INR"}</button>
+                    ))}
+                  </span>
+                </span>
                 <input type="number" min={0} step="0.01" className={`${inputCls} text-lg font-bold tabular-nums`} value={amount}
                   placeholder="0.00" onChange={(e) => setAmount(e.target.value)} />
                 {selectedBalance > 0 && (

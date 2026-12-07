@@ -13,10 +13,25 @@ export function displayOrDash(value: string | number | null | undefined): string
 /** Indian Rupee with en-IN grouping. Uses the "INR" text prefix instead of the
  * ₹ glyph so PDF/print output is font-safe (₹ renders as tofu in some PDF
  * fonts). e.g. "INR 1,23,456.78". */
+/** 0173 — the currency of the sheet being drawn. `TaxInvoiceDocument` sets it
+ * before its children render (one sheet at a time), so every amount on a dollar
+ * invoice prints "USD 40,000.00" with western grouping. */
+let sheetCurrency = "INR";
+export function setSheetCurrency(code: string | null | undefined): void {
+  sheetCurrency = String(code || "INR").toUpperCase();
+}
+export function getSheetCurrency(): string {
+  return sheetCurrency;
+}
+
 export function formatINR(amount: number | null | undefined, opts?: { withSymbol?: boolean }): string {
   if (amount == null || !Number.isFinite(Number(amount))) return DASH;
   const withSymbol = opts?.withSymbol !== false;
   const n = Number(amount);
+  if (sheetCurrency !== "INR") {
+    const b = n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return withSymbol ? `${sheetCurrency} ${b}` : b;
+  }
   const body = n.toLocaleString("en-IN", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -59,7 +74,32 @@ function threeDigits(n: number): string {
 }
 
 /** Indian numbering system: Crore / Lakh / Thousand. */
+function westernWords(n: number): string {
+  if (n === 0) return "Zero";
+  const parts: string[] = [];
+  for (const [size, name] of [[1e9, "Billion"], [1e6, "Million"], [1e3, "Thousand"], [1, ""]] as const) {
+    const chunk = Math.floor(n / size);
+    n %= size;
+    if (chunk) parts.push(`${threeDigits(chunk)}${name ? ` ${name}` : ""}`);
+  }
+  return parts.join(" ").replace(/\s+/g, " ").trim();
+}
+
+/** "US Dollars Forty Thousand and Cents Fifty Only" (the server's wording). */
+export function amountInWordsUSD(amount: number | null | undefined): string {
+  if (amount == null || !Number.isFinite(Number(amount))) return DASH;
+  const rounded = Math.round(Number(amount) * 100) / 100;
+  const abs = Math.abs(rounded);
+  const whole = Math.floor(abs);
+  const cents = Math.round((abs - whole) * 100);
+  let words = `US Dollars ${westernWords(whole)}`;
+  if (cents) words += ` and Cents ${westernWords(cents)}`;
+  words += " Only";
+  return rounded < 0 ? `Minus ${words}` : words;
+}
+
 export function amountInWordsINR(amount: number | null | undefined): string {
+  if (sheetCurrency !== "INR") return amountInWordsUSD(amount);
   if (amount == null || !Number.isFinite(Number(amount))) return DASH;
   const rounded = Math.round(Number(amount) * 100) / 100;
   const negative = rounded < 0;
@@ -184,6 +224,13 @@ export function mapApiInvoiceToData(raw: Record<string, unknown>): InvoiceData {
     customer_name: (raw.customer_name as string) || null,
     file_stem: (raw.file_stem as string) || null,
     einvoice_file_stem: (raw.einvoice_file_stem as string) || null,
+    currency: (raw.currency as string) || "INR",
+    zero_rated: !!raw.zero_rated,
+    lut_line: ((raw.lut as { line?: string } | undefined)?.line) || null,
+    lut_number: ((raw.lut as { number?: string } | undefined)?.number) || null,
+    lut_note: ((raw.lut as { note?: string } | undefined)?.note) || null,
+    exchange_rate: raw.exchange_rate != null ? Number(raw.exchange_rate) : null,
+    grand_total_inr: raw.grand_total_inr != null ? Number(raw.grand_total_inr) : null,
     sac_code: (raw.sac_code as string) || null,
     qty_label: (raw.qty_label as string) || null,
     rate_label: (raw.rate_label as string) || null,
