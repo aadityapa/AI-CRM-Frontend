@@ -13,7 +13,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Briefcase, CalendarCheck2, CheckCircle2, ClipboardList, Clock, FileText, GraduationCap, History,
+  Briefcase, CalendarCheck2, CheckCircle2, ClipboardCheck, ClipboardList, Clock, FileText, GraduationCap, History,
   LayoutDashboard, NotebookPen, PlayCircle, RefreshCw, Save, Send, Sparkles,
 } from "lucide-react";
 import { crmGet, crmPut } from "../api";
@@ -24,6 +24,7 @@ import {
   EmployeeHome, MyApplications, MyInterviewReports, MyTraining, OpenPositions,
 } from "../components/workspace/EmployeePortal";
 import { MyLearning } from "../components/training/LearningParts";
+import { TestResultsPanel } from "../components/training/TestResults";
 import { ReferFriend } from "../components/workspace/EmployeeHistory";
 import { MyHistory } from "../components/workspace/CareerJourney";
 import {
@@ -34,8 +35,8 @@ import { usePageTab } from "../lib/pageState";
 import { useSubTabs } from "../useAccess";
 import { fmtDateShort } from "../../lib/datetime";
 
-type Sec = "home" | "opportunities" | "applications" | "interviews" | "training" | "today" | "tasks" | "resume" | "history" | "referrals";
-const ALL_SECS: Sec[] = ["home", "opportunities", "applications", "interviews", "training", "today", "tasks", "resume", "history", "referrals"];
+type Sec = "home" | "opportunities" | "applications" | "interviews" | "training" | "tests" | "today" | "tasks" | "resume" | "history" | "referrals";
+const ALL_SECS: Sec[] = ["home", "opportunities", "applications", "interviews", "training", "tests", "today", "tasks", "resume", "history", "referrals"];
 type Data = Person & { resume: { percent: number; missing: string[]; saved: boolean; updated_at: string | null } };
 type Meta = { linked: boolean; message?: string; today: string; back_days: number; earliest: string };
 
@@ -83,6 +84,7 @@ export function MyWorkspacePage({ initialTab }: { initialTab?: Sec } = {}) {
     { key: "applications", label: "My applications", icon: Send },
     { key: "interviews", label: "AI interviews", icon: Sparkles },
     { key: "training", label: "Training", icon: GraduationCap },
+    { key: "tests", label: "My test results", icon: ClipboardCheck },
     { key: "today", label: "Daily activity", icon: NotebookPen },
     { key: "tasks", label: "My tasks", icon: ClipboardList, badge: open.length },
     { key: "resume", label: "My resume", icon: FileText },
@@ -122,6 +124,7 @@ export function MyWorkspacePage({ initialTab }: { initialTab?: Sec } = {}) {
       {sec === "applications" && <MyApplications go={(k) => setSec(k as Sec)} />}
       {sec === "interviews" && <MyInterviewReports />}
       {sec === "training" && <div className="space-y-5"><MyLearning toast={toast} /><MyTraining hideEmpty /></div>}
+      {sec === "tests" && <TestResultsPanel url="/api/my-workspace/learning/results" employeeName="You" mine />}
       {sec === "today" && <TodaySection data={data} meta={meta} toast={toast} reload={load} />}
       {sec === "tasks" && <TasksSection tasks={data.tasks} toast={toast} reload={load} />}
       {sec === "resume" && <ResumeEditor base="/api/my-workspace/resume" canEdit toast={toast} title="My resume" onSaved={() => void load()} />}
@@ -301,3 +304,4 @@ function TasksSection({ tasks, toast, reload }: { tasks: Task[]; toast: (m: stri
     </Card>
   );
 }
+

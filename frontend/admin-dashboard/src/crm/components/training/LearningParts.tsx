@@ -11,7 +11,7 @@
  *  - `AssignTrainingDialog`   — give a course (or some modules) with a due date.
  *  - `FileViewer`             — one training file, by kind.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useMemo, useState } from "react";
 import {
   BookOpen, CheckCircle2, ChevronDown, ClipboardCheck, Clock, Download, FileText, GraduationCap, Image as ImageIcon,
   Lock, Music, PlayCircle, Presentation, RotateCcw, Send, Sheet, Trophy, Video, XCircle,
@@ -34,6 +34,8 @@ export type TrainingFile = {
   status?: StepStatus; label?: string; has_test?: boolean; questions?: number; pass_mark?: number | null;
   attempts?: number; best_score?: number | null; last_score?: number | null; passed?: boolean | null;
   opened_at?: string | null; done_at?: string | null;
+  /** open, but RMG has not approved its test yet (7 Dec 2026 — every file ends with a test) */
+  test_waiting?: boolean;
 };
 export type ProgressRow = {
   id: number; module_id: number; position: number; title: string; description: string | null;
@@ -79,7 +81,7 @@ export function courseLine(a: Pick<Assignment, "done" | "total" | "status"> & { 
   return `${a.done} of ${a.total} module${a.total === 1 ? "" : "s"} done${files}`;
 }
 
-/** What opens after a test / "Mark as done", in words. */
+/** What opens after a test, in words. */
 export function nextWords(r: Pick<Result, "course_done" | "next_module"> & { next_file?: string | null; module_test_next?: boolean; module_test_waiting?: boolean }): string {
   if (r.course_done) return "You finished the whole course.";
   if (r.next_file) return `Next up: ${r.next_file} — it is open now.`;
@@ -310,18 +312,24 @@ export function ModuleViewer({ row, course, onClose, onChanged, toast }: {
 
   // Tell the server the file was opened (first time only — it never changes the order).
   useEffect(() => {
-    if (file && file.status === "open" && !file.opened_at) {
+    if (file && file.status === "open" && (!file.opened_at || !file.has_test)) {
       void crmPost(`/api/my-workspace/learning/progress/${row.id}/files/${encodeURIComponent(file.key)}/open`, {}).catch(() => undefined);
     }
   }, [file, row.id]);
 
-  const markFileDone = async (f: TrainingFile) => {
-    setBusy(true); setErr("");
-    try {
-      const r = await crmPost(`/api/my-workspace/learning/progress/${row.id}/files/${encodeURIComponent(f.key)}/complete`, {});
-      toast?.(r.message || "Done"); onChanged(); await load(false);
-    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
-  };
+  /** The open file's test is being written (a video is transcribed first) → re-read every 10 s. */
+  const waitingKey = file && file.status === "open" && !file.has_test ? file.key : null;
+  const hadWaiting = useRef<string | null>(null);
+  useEffect(() => {
+    if (!waitingKey) {
+      if (hadWaiting.current && file?.key === hadWaiting.current && file?.has_test) toast?.(`Your test on ${file.name} is ready`);
+      hadWaiting.current = null;
+      return;
+    }
+    hadWaiting.current = waitingKey;
+    const t = window.setInterval(() => { if (document.visibilityState === "visible") void load(true); }, 10_000);
+    return () => window.clearInterval(t);
+  }, [waitingKey, load, file, toast]);
   const completeModule = async () => {
     setBusy(true); setErr("");
     try { const r = await crmPost(`/api/my-workspace/learning/progress/${row.id}/complete`, {}); toast?.(r.message || "Done"); onChanged(); onClose(); }
@@ -341,17 +349,16 @@ export function ModuleViewer({ row, course, onClose, onChanged, toast }: {
     }
     if (f.status === "done") return <span className={`${pill} ${STATUS_LOOK.done}`}><CheckCircle2 size={12} /> Done</span>;
     return (
-      <button type="button" disabled={busy} onClick={() => void markFileDone(f)}
-        className="inline-flex items-center gap-1.5 rounded-control bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
-        <CheckCircle2 size={15} /> Mark as done
-      </button>
+      <span className="inline-flex items-center gap-1.5 rounded-control bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+        <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-amber-600 border-t-transparent" aria-hidden /> Writing your test…
+      </span>
     );
   };
 
   const footerText = !mod ? "" : mod.status === "done"
     ? "Module finished — the next module is open."
     : total && doneCount < total
-      ? `${doneCount} of ${total} file${total === 1 ? "" : "s"} done. Files open one by one — finish each (its test, or Mark as done) to open the next.`
+      ? `${doneCount} of ${total} file${total === 1 ? "" : "s"} done. Files open one by one — finish each and take its test to open the next.`
       : mod.final_test ? "Every file is done — take the module test to finish the module."
         : mod.final_waiting ? "Every file is done — the module test is being prepared. The next module opens after it." : "";
 
@@ -398,12 +405,12 @@ export function ModuleViewer({ row, course, onClose, onChanged, toast }: {
               {file && (
                 <>
                   <FileViewer file={file} />
-                  <div className={`flex flex-wrap items-center justify-between gap-2 rounded-card p-3 ring-1 ring-inset ${file.status === "done" ? "bg-emerald-50 ring-emerald-200 dark:bg-emerald-950/30 dark:ring-emerald-900" : "bg-indigo-50 ring-indigo-200 dark:bg-indigo-950/30 dark:ring-indigo-900"}`}>
+                  <div className={`flex flex-wrap items-center justify-between gap-2 rounded-card p-3 ring-1 ring-inset ${file.status === "done" ? "bg-emerald-50 ring-emerald-200 dark:bg-emerald-950/30 dark:ring-emerald-900" : !file.has_test ? "bg-amber-50 ring-amber-200 dark:bg-amber-950/30 dark:ring-amber-900" : "bg-indigo-50 ring-indigo-200 dark:bg-indigo-950/30 dark:ring-indigo-900"}`}>
                     <p className="text-sm text-primary">
                       {file.status === "done"
                         ? <>Done{file.last_score != null ? ` · your last score ${file.last_score.toFixed(0)}%` : ""}.</>
                         : file.has_test ? <>When you have finished <b>{file.name}</b>, take its test — the next file opens after you submit it.</>
-                          : <>When you have finished <b>{file.name}</b>, mark it as done — the next file opens.</>}
+                          : <>Your 10-question test on <b>{file.name}</b> is being written now{file.kind === "video" || file.kind === "audio" ? " from what the video says" : ""} — usually a minute or two. Keep watching; <b>Take the test</b> appears here by itself.</>}
                     </p>
                     {fileAction(file)}
                   </div>

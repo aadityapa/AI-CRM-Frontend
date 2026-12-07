@@ -84,7 +84,7 @@ function Stat({ icon: Icon, label, value, sub, tone }: { icon: typeof Trophy; la
   );
 }
 
-function QuestionCard({ r, n }: { r: ResultRow; n: number }) {
+function QuestionCard({ r, n, mine }: { r: ResultRow; n: number; mine?: boolean }) {
   return (
     <div className={`rounded-card border p-3 ${r.ok ? "border-emerald-200 dark:border-emerald-900" : "border-rose-200 dark:border-rose-900"}`}>
       <p className="flex items-start gap-2 text-sm font-semibold text-primary">
@@ -105,7 +105,7 @@ function QuestionCard({ r, n }: { r: ResultRow; n: number }) {
               <b className="text-muted">{String.fromCharCode(65 + i)}.</b>
               <span className="min-w-0 flex-1">{o}</span>
               {right && <span className={`${pill} shrink-0 bg-emerald-600 text-white`}>Right answer</span>}
-              {picked && <span className={`${pill} shrink-0 ${right ? "bg-emerald-700 text-white" : "bg-rose-600 text-white"}`}>Their answer</span>}
+              {picked && <span className={`${pill} shrink-0 ${right ? "bg-emerald-700 text-white" : "bg-rose-600 text-white"}`}>{mine ? "Your answer" : "Their answer"}</span>}
             </li>
           );
         })}
@@ -116,7 +116,7 @@ function QuestionCard({ r, n }: { r: ResultRow; n: number }) {
   );
 }
 
-function TestCard({ t, open, onToggle, wrongOnly }: { t: TestResult; open: boolean; onToggle: () => void; wrongOnly: boolean }) {
+function TestCard({ t, open, onToggle, wrongOnly, mine }: { t: TestResult; open: boolean; onToggle: () => void; wrongOnly: boolean; mine?: boolean }) {
   const shown = wrongOnly ? t.questions.map((r, i) => ({ r, n: i + 1 })).filter((x) => !x.r.ok) : t.questions.map((r, i) => ({ r, n: i + 1 }));
   const Icon = t.kind === "module" ? Layers : FileText;
   return (
@@ -136,14 +136,15 @@ function TestCard({ t, open, onToggle, wrongOnly }: { t: TestResult; open: boole
       {open && (
         <div className="space-y-2 border-t border-subtle p-3">
           {!shown.length && <p className="text-sm text-muted">{wrongOnly ? "Every question right." : "No questions on record."}</p>}
-          {shown.map(({ r, n }) => <QuestionCard key={r.id} r={r} n={n} />)}
+          {shown.map(({ r, n }) => <QuestionCard mine={mine} key={r.id} r={r} n={n} />)}
         </div>
       )}
     </li>
   );
 }
 
-export function TestResultsPanel({ url, employeeName }: { url: string; employeeName: string }) {
+/** `mine` = the employee's own view (My Workspace ▸ Training): "you", "your answer". */
+export function TestResultsPanel({ url, employeeName, mine }: { url: string; employeeName: string; mine?: boolean }) {
   const [rows, setRows] = useState<TestResult[] | null>(null);
   const [summary, setSummary] = useState<ResultsSummary | null>(null);
   const [err, setErr] = useState("");
@@ -173,11 +174,11 @@ export function TestResultsPanel({ url, employeeName }: { url: string; employeeN
       <header className="mb-3 flex flex-wrap items-center gap-2">
         <span className="flex h-7 w-7 items-center justify-center rounded-control bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-200"><ClipboardCheck size={15} /></span>
         <h3 className="text-sm font-bold text-primary">Test results</h3>
-        <span className="text-xs text-muted">Every test {employeeName} took — each question, their answer and the score</span>
+        <span className="text-xs text-muted">{mine ? "Every test you took — each question, your answer, the right answer and why" : <>Every test {employeeName} took — each question, their answer and the score</>}</span>
       </header>
       {err && <ErrorBox error={err} onRetry={load} />}
       {!rows && !err && <p className="text-sm text-muted">Loading…</p>}
-      {rows && !rows.length && <p className="text-sm text-muted">{employeeName} has not taken a test yet. Results show here as soon as a file or module test is submitted.</p>}
+      {rows && !rows.length && <p className="text-sm text-muted">{mine ? "You have not taken a test yet." : `${employeeName} has not taken a test yet.`} Results show here as soon as a file or module test is submitted.</p>}
 
       {rows && rows.length > 0 && summary && (
         <>
@@ -236,7 +237,7 @@ export function TestResultsPanel({ url, employeeName }: { url: string; employeeN
                       <p className="mb-1.5 text-sm font-semibold text-primary"><span className="mr-1.5 text-muted">{m.position}.</span>{m.title}
                         <span className="ml-2 text-xs font-normal text-muted">{m.tests.length} test{m.tests.length === 1 ? "" : "s"}</span></p>
                       <ul className="space-y-2">
-                        {m.tests.map((t) => <TestCard key={t.id} t={t} open={open.has(t.id)} onToggle={() => toggle(t.id)} wrongOnly={wrongOnly} />)}
+                        {m.tests.map((t) => <TestCard mine={mine} key={t.id} t={t} open={open.has(t.id)} onToggle={() => toggle(t.id)} wrongOnly={wrongOnly} />)}
                       </ul>
                     </div>
                   ))}
