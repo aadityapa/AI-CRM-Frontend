@@ -45,7 +45,9 @@ const HOUR_PICKS = [2, 4, 6, 8, 9];
 export function MyWorkspacePage({ initialTab }: { initialTab?: Sec } = {}) {
   // Each section is a sub-tab a role can switch off in Access Control (25 Nov 2026).
   const wsSub = useSubTabs("my-workspace");
-  const allowedSecs = ALL_SECS.filter((k) => wsSub.allowed(k));
+  // "My test results" (7 Dec 2026) is newer than the sub-tab ticks roles already
+  // carry, and a role with ticks hides every unticked key — so it follows Training.
+  const allowedSecs = ALL_SECS.filter((k) => wsSub.allowed(k) || (k === "tests" && wsSub.allowed("training")));
   const [sec, setSec] = usePageTab<Sec>("tab", initialTab || allowedSecs[0] || "home", allowedSecs.length ? allowedSecs : ["home"]);
   const [data, setData] = useState<Data | null>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
