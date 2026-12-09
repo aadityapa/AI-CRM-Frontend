@@ -17,7 +17,7 @@ export type CurrentProject = {
 export type BenchRow = {
   id: number; name: string; employee_code: string | null; email: string; phone: string | null;
   designation: string | null; department: string | null; experience_years: number | null; skills: string[];
-  work_location: string | null; date_of_joining: string | null; employment_type: string | null;
+  work_location: string | null; date_of_joining: string | null; trainee_joined_date?: string | null; karnex_start?: string | null; employment_type: string | null;
   status: "Bench" | "Deployed"; bench_since: string | null; bench_days: number | null;
   bench_spells: number; total_bench_days: number; projects_count: number;
   current: CurrentProject[];

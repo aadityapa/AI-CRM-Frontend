@@ -15,6 +15,7 @@ import { HERO_BTN, HERO_BTN_SOLID, PageHeader } from "../components/PageHeader";
 import { crmDelete, crmGet, crmPost, crmPut, crmUpload, qs, type Meta } from "../api";
 import { fetchAllMaster } from "../lib/fetchAllMaster";
 import { useHasRole } from "../CrmApp";
+import { ReferralPolicyButton } from "../components/workspace/ReferralPolicy";
 import { EmployeeCareerEntries, EmployeeReferrals } from "../components/workspace/EmployeeHistory";
 import { useCanAct, useCrmAccess, useSubTabs } from "../useAccess";
 import { CrmLink, crmNavigate, useCrmParams } from "../routerHooks";
@@ -36,7 +37,7 @@ import {
   SectionHeaderBanner, WizardField,
 } from "../components/wizard";
 import {
-  EMPLOYEE_CARDS, EMPLOYMENT_TYPES, changedPayload, employmentTypeLabel, coreCount, displayValue, hiddenFields, missingCore, seedValue,
+  EMPLOYEE_CARDS, EMPLOYMENT_TYPES, changedPayload, isTrainee, karnexStart, employmentTypeLabel, coreCount, displayValue, hiddenFields, missingCore, seedValue,
   validationError, visibleFields, type EmpCardKey, type EmpDraftValue, type EmpField,
 } from "../lib/employeeFields";
 import { usePageTab, useSessionState } from "../lib/pageState";
@@ -844,6 +845,8 @@ export function EmployeesListPage() {
     ...(outOfPool ? [{ label: "in groups (management, internal…)", value: outOfPool, title: "Filed under a group that is not counted as bench" }] : []),
   ];
   const selectedRows = rows.filter((r) => picked.has(r.id));
+  // 9 Dec 2026: HR keeps the Refer-a-friend policy (useHasRole passes Admin / CEO too).
+  const canManagePolicy = canWriteRole;
 
   return (
     <div className="space-y-4">
@@ -859,6 +862,7 @@ export function EmployeesListPage() {
             <button className={HERO_BTN} onClick={exportEmployees} disabled={exporting}>
               <Download size={15} aria-hidden /> {exporting ? "Exporting…" : "Export"}
             </button>
+            {canManagePolicy && <ReferralPolicyButton className={HERO_BTN} />}
             {canWrite && (
               <button className={HERO_BTN} onClick={() => setShowBulk(true)}>
                 <FileSpreadsheet size={15} aria-hidden /> Bulk upload
@@ -1045,13 +1049,19 @@ export function EmployeeDetailPage() {
 
   const mailOk = typeof emp.email === "string" && emp.email.includes("@");
   const pillCls = "inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-semibold text-white ring-1 ring-inset ring-white/25";
-  const tenure = emp.is_active ? tenureText(emp.date_of_joining) : null;
+  const start = karnexStart(emp);
+  const tenure = emp.is_active ? tenureText(start) : null;
+  const traineeStart = emp.trainee_joined_date && emp.trainee_joined_date !== emp.date_of_joining;
   const project = (emp.current_projects || [])[0];
   const bandFacts: { label: string; value: React.ReactNode; sub?: React.ReactNode; icon: LucideIcon; title?: string }[] = [
     { label: "Designation", icon: Briefcase, value: emp.designation_name || "—", sub: emp.department_name || "No department" },
     { label: "Reporting manager", icon: Users, value: emp.reporting_manager_name || "—", sub: emp.reporting_hr_name ? `HR: ${emp.reporting_hr_name}` : undefined },
     { label: "Based at", icon: Building2, value: emp.based_location || "—", sub: emp.work_location ? `Works at ${emp.work_location}` : undefined },
-    { label: "Joined", icon: CalendarDays, value: fmtDate(emp.date_of_joining), sub: tenure ? `${tenure} with Karnex` : undefined },
+    traineeStart
+      ? { label: "Joined as trainee", icon: CalendarDays, value: fmtDate(emp.trainee_joined_date),
+          sub: emp.date_of_joining ? `Full-time from ${fmtDate(emp.date_of_joining)}${tenure ? ` · ${tenure} with Karnex` : ""}` : (tenure ? `${tenure} with Karnex` : undefined) }
+      : { label: "Joined", icon: CalendarDays, value: fmtDate(emp.date_of_joining),
+          sub: tenure ? `${tenure} with Karnex${isTrainee(emp) ? " · add the trainee joined date" : ""}` : undefined },
     { label: "Deployment", icon: MapPin,
       value: emp.deployment_status === "Deployed" ? (project?.project || "Deployed") : emp.deployment_status === "Bench" ? "On the bench" : "—",
       sub: emp.deployment_status === "Deployed" ? project?.customer || undefined : undefined },
@@ -1396,7 +1406,7 @@ function ProfileCompleteness({ emp, skip, canWrite, onAdd }: {
   onAdd: (card: EmpCardKey, field: string) => void;
 }) {
   const missing = missingCore(emp, skip);
-  const total = coreCount(skip);
+  const total = coreCount(skip, emp);
   const done = total - missing.length;
   const pct = total ? Math.round((done / total) * 100) : 100;
   const r = 22;

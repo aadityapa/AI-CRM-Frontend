@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Briefcase, CalendarCheck2, CheckCircle2, ClipboardCheck, ClipboardList, Clock, FileText, GraduationCap, History,
-  LayoutDashboard, NotebookPen, PlayCircle, RefreshCw, Save, Send, Sparkles,
+  LayoutDashboard, NotebookPen, PlayCircle, RefreshCw, Save, Send, Sparkles, UserRound,
 } from "lucide-react";
 import { crmGet, crmPut } from "../api";
 import { HERO_BTN, PageHeader } from "../components/PageHeader";
@@ -27,6 +27,7 @@ import { MyLearning } from "../components/training/LearningParts";
 import { TestResultsPanel } from "../components/training/TestResults";
 import { ReferFriend } from "../components/workspace/EmployeeHistory";
 import { MyHistory } from "../components/workspace/CareerJourney";
+import { MyDetails } from "../components/workspace/MyDetails";
 import {
   ActivityList, BenchCard as Card, TaskCard, chip, daysText, missingDays, standingOf,
   type Activity, type Person, type Task,
@@ -35,8 +36,8 @@ import { usePageTab } from "../lib/pageState";
 import { useSubTabs } from "../useAccess";
 import { fmtDateShort } from "../../lib/datetime";
 
-type Sec = "home" | "opportunities" | "applications" | "interviews" | "training" | "tests" | "today" | "tasks" | "resume" | "history" | "referrals";
-const ALL_SECS: Sec[] = ["home", "opportunities", "applications", "interviews", "training", "tests", "today", "tasks", "resume", "history", "referrals"];
+type Sec = "home" | "opportunities" | "applications" | "interviews" | "training" | "tests" | "today" | "tasks" | "resume" | "profile" | "history" | "referrals";
+const ALL_SECS: Sec[] = ["home", "opportunities", "applications", "interviews", "training", "tests", "today", "tasks", "resume", "profile", "history", "referrals"];
 type Data = Person & { resume: { percent: number; missing: string[]; saved: boolean; updated_at: string | null } };
 type Meta = { linked: boolean; message?: string; today: string; back_days: number; earliest: string };
 
@@ -47,7 +48,9 @@ export function MyWorkspacePage({ initialTab }: { initialTab?: Sec } = {}) {
   const wsSub = useSubTabs("my-workspace");
   // "My test results" (7 Dec 2026) is newer than the sub-tab ticks roles already
   // carry, and a role with ticks hides every unticked key — so it follows Training.
-  const allowedSecs = ALL_SECS.filter((k) => wsSub.allowed(k) || (k === "tests" && wsSub.allowed("training")));
+  // "My details" (9 Dec 2026) likewise follows History.
+  const allowedSecs = ALL_SECS.filter((k) => wsSub.allowed(k) || (k === "tests" && wsSub.allowed("training"))
+    || (k === "profile" && wsSub.allowed("history")));
   const [sec, setSec] = usePageTab<Sec>("tab", initialTab || allowedSecs[0] || "home", allowedSecs.length ? allowedSecs : ["home"]);
   const [data, setData] = useState<Data | null>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
@@ -90,6 +93,7 @@ export function MyWorkspacePage({ initialTab }: { initialTab?: Sec } = {}) {
     { key: "today", label: "Daily activity", icon: NotebookPen },
     { key: "tasks", label: "My tasks", icon: ClipboardList, badge: open.length },
     { key: "resume", label: "My resume", icon: FileText },
+    { key: "profile", label: "My details", icon: UserRound },
     { key: "history", label: "My history", icon: History },
     // "Refer a friend" is its own sidebar page (27 Nov 2026) — reachable here only by
     // a direct `?tab=referrals` link, never as a strip button.
@@ -130,6 +134,7 @@ export function MyWorkspacePage({ initialTab }: { initialTab?: Sec } = {}) {
       {sec === "today" && <TodaySection data={data} meta={meta} toast={toast} reload={load} />}
       {sec === "tasks" && <TasksSection tasks={data.tasks} toast={toast} reload={load} />}
       {sec === "resume" && <ResumeEditor base="/api/my-workspace/resume" canEdit toast={toast} title="My resume" onSaved={() => void load()} />}
+      {sec === "profile" && <MyDetails toast={toast} onChanged={() => void load()} />}
       {sec === "history" && <MyHistory toast={toast} person={data} onChanged={() => void load()} />}
       {sec === "referrals" && <ReferFriend toast={toast} />}
     </div>

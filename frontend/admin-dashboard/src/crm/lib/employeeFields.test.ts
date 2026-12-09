@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  EMPLOYEE_CARDS, changedPayload, displayValue, hiddenFields, missingCore, seedValue,
+  EMPLOYEE_CARDS, changedPayload, fieldApplies, isTrainee, karnexStart, displayValue, hiddenFields, missingCore, seedValue,
   validationError, visibleFields,
 } from "./employeeFields";
 
@@ -80,5 +80,17 @@ describe("employment types (20 Nov 2026)", () => {
     expect(m.employmentTypeLabel("Intern")).toBe("Intern");
     expect(m.employmentTypeLabel(null)).toBe("");
     expect(m.employmentTypeLabel("Seasonal_Staff")).toBe("Seasonal Staff");
+  });
+
+  it("shows the trainee joined date only for trainees, and bench starts at the earlier date", () => {
+    const f = EMPLOYEE_CARDS.job.fields.find((x) => x.key === "trainee_joined_date")!;
+    expect(isTrainee({ designation_name: "Trainee" })).toBe(true);
+    expect(isTrainee({ employment_type: "Intern" })).toBe(true);
+    expect(isTrainee({ designation_name: "Engineer" })).toBe(false);
+    expect(fieldApplies({ designation_name: "Engineer" }, f)).toBe(false);
+    expect(fieldApplies({ designation_name: "Engineer", trainee_joined_date: "2026-07-06" }, f)).toBe(true);
+    expect(missingCore({ ...emp, designation_name: "Trainee" }).map((m) => m.field.key)).toContain("trainee_joined_date");
+    expect(missingCore(emp).map((m) => m.field.key)).not.toContain("trainee_joined_date");
+    expect(karnexStart({ trainee_joined_date: "2026-07-06", date_of_joining: "2026-12-07" })).toBe("2026-07-06");
   });
 });

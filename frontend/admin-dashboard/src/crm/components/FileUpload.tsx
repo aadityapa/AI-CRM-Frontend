@@ -210,11 +210,15 @@ export function FilePreviewPane({
   url,
   title,
   downloadName,
+  viewOnly,
 }: {
   url: string;
   title: string;
   /** What Download saves the file as — the candidate's name for a resume. */
   downloadName?: string;
+  /** Read only (9 Dec 2026, the referral policy): no Download, no "Text (copy)",
+   * no right-click or text selection — the file is only drawn on screen. */
+  viewOnly?: boolean;
 }) {
   const [zoom, setZoom] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -404,9 +408,11 @@ export function FilePreviewPane({
       on ? "bg-surface-1 text-brand-600 shadow-sm dark:text-brand-300" : "text-muted hover:text-primary"}`;
 
   return (
-      <div className="space-y-3">
+      <div className={viewOnly ? "space-y-3 select-none" : "space-y-3"}
+        onContextMenu={viewOnly ? (e) => e.preventDefault() : undefined}
+        onDragStart={viewOnly ? (e) => e.preventDefault() : undefined}>
         <div className="flex items-center justify-end gap-2">
-          {kind === "pdf" && !error && (
+          {kind === "pdf" && !error && !viewOnly && (
             <div className="mr-auto inline-flex rounded-control bg-surface-2 p-0.5 ring-1 ring-inset ring-subtle">
               <button type="button" className={toggleBtn(pdfView === "original")} onClick={() => setPdfView("original")}>
                 Original
@@ -427,9 +433,11 @@ export function FilePreviewPane({
                 disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} aria-label="Zoom in" title="Zoom in"><ZoomIn size={14} aria-hidden /></button>
             </div>
           )}
-          <button type="button" className={btnSecondary} onClick={download} disabled={!ready || loading}>
-            <Download size={14} /> Download
-          </button>
+          {!viewOnly && (
+            <button type="button" className={btnSecondary} onClick={download} disabled={!ready || loading}>
+              <Download size={14} /> Download
+            </button>
+          )}
         </div>
         {loading && <p className="py-10 text-center text-sm text-muted">Loading file…</p>}
         {error && (
@@ -438,7 +446,7 @@ export function FilePreviewPane({
           </p>
         )}
         {kind === "pdf" && !error && pdfPainting && (
-          <p className="text-center text-sm text-muted">Rendering resume…</p>
+          <p className="text-center text-sm text-muted">{viewOnly ? "Opening the document…" : "Rendering resume…"}</p>
         )}
         <div
           className={
@@ -481,7 +489,7 @@ export function FilePreviewPane({
         )}
         {!loading && !error && kind === "other" && (
           <p className="py-6 text-center text-sm text-muted">
-            {["xlsx", "xls", "xlsm", "csv"].includes(fileExt)
+            {viewOnly ? "This document cannot be shown here." : ["xlsx", "xls", "xlsm", "csv"].includes(fileExt)
               ? "Excel files don't preview in the browser — use Download and open it in Excel."
               : `Preview is not available for this file type${fileExt ? ` (.${fileExt})` : ""}. Use Download to open it locally.`}
           </p>

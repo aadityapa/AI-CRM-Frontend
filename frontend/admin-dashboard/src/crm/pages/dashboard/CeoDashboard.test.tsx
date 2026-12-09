@@ -178,19 +178,18 @@ describe("CEO dashboard", () => {
     const billed = screen.getAllByText("Revenue (Ex. Tax)").map((e) => e.closest("a")).find(Boolean);
     expect(billed?.getAttribute("href")).toMatch(/p=insights%2Fbilled&month=2026-09&period=fy/);
     // Bar charts carry tick filters: series chips + a row list with All / None.
-    expect(screen.getAllByRole("checkbox", { name: /People cost/ }).length).toBe(1);   // cash flow (6 Nov: off the trend)
+    // 9 Dec 2026 — the cash flow, ageing, who-we-bill and engagement-type panels are gone.
+    expect(screen.queryAllByRole("checkbox", { name: /People cost/ }).length).toBe(0);
     // 6 Nov 2026 — the trend carries the ten money words.
     // 7 Nov 2026 — they are the MoneyStoryChart's chips (toggle buttons) + a month spotlight.
     for (const name of ["Revenue (Inc Tax)", "Receivable TDS", "Received Bank", "Due TDS", "Total Due", "Predicted revenue (project count)"]) {
       expect(screen.getAllByRole("button", { name: new RegExp(`^${name.replace(/[()]/g, "\\$&")}`) }).length).toBeGreaterThan(0);
     }
     expect(screen.getAllByRole("button", { name: /^Open the invoices of / }).length).toBe(1);
-    expect(screen.getAllByRole("checkbox", { name: /Outstanding/ }).length).toBeGreaterThan(0);   // ageing is a bar chart too
-    // Reading order: trend → dials → the four money panels.
-    const titles = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent || "");
-    const at = (t: string) => titles.findIndex((x) => x.startsWith(t));
-    expect(at("Who we bill")).toBeGreaterThanOrEqual(0);
-    expect(at("Who we bill")).toBeLessThan(at("Billing by engagement type"));
+    const titles = screen.queryAllByRole("heading", { level: 3 }).map((h) => h.textContent || "");
+    for (const gone of ["Who we bill", "Billing by engagement type", "Receivables ageing", "Cash flow", "Predicted revenue", "Net revenue", "TDS collection"]) {
+      expect(titles.some((x) => x.startsWith(gone))).toBe(false);
+    }
     expect(screen.getAllByRole("group", { name: "Months" }).length).toBeGreaterThan(0);
   });
 

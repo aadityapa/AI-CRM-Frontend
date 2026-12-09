@@ -21,32 +21,11 @@ import { useTrainingWriter } from "../components/training/TrainingParts";
 import { PanelDashboard } from "./dashboard/PanelDashboard";
 import { HiringManagerDashboard } from "./dashboard/HiringManagerDashboard";
 import { PoExpiryPanel } from "./dashboard/PoExpiryPanel";
-import { HiringControlTower, useShowsHiringTower } from "./dashboard/HiringControlTower";
 import { CeoDashboard, PeopleTab } from "./dashboard/CeoDashboard";
 import type { CeoPayload, PeopleData } from "./dashboard/CeoDashboard";
 import { fmtDateTime12 } from "../../lib/datetime";
 
 /* ---------- Backend response shapes (services/dashboards.py) ---------- */
-
-type FunnelEntry = { stage?: string; status?: string; count: number };
-
-type ExecutiveData = {
-  headcount: number;
-  customer_count: number;
-  project_count: number;
-  opportunity_funnel: { stage: string; count: number }[];
-  quarterly_matrix: { quarter: string; joined_count: number; revenue: number }[];
-  requirement_funnel: { status: string; count: number }[];
-};
-
-type RequirementsData = {
-  funnel: { status: string; count: number }[];
-  avg_days_in_stage: {
-    submission_to_sales_head_approval: number | null;
-    sales_head_to_engineering: number | null;
-  };
-  positions: { open: number; filled: number };
-};
 
 type RmgData = {
   pipeline: {
@@ -157,11 +136,6 @@ const tdCls = "h-12 px-3 py-2 align-middle text-sm text-secondary";
 const tdNum = `${tdCls} text-right tabular-nums`;
 const trCls = "border-b border-subtle last:border-0";
 
-/** A funnel payload as bar rows — the label is the stage / status with underscores as spaces. */
-function funnelData(data: FunnelEntry[], nameKey: "stage" | "status") {
-  return data.map((d) => ({ label: String(d[nameKey] || "").replace(/_/g, " "), count: d.count }));
-}
-
 const tableWrap = "-mx-5 -mb-5 overflow-x-auto";
 
 /* ---------- Bench / redeployment radar (RMG / Sales_Head) ---------- */
@@ -256,79 +230,6 @@ function BenchCard() {
         </Modal>
       )}
     </FadeInUp>
-  );
-}
-
-/* ---------- Executive (Sales_Head) ---------- */
-
-function ExecutiveSection() {
-  const { data, loading, error, retry } = useDashData<ExecutiveData>("/api/dashboard/executive");
-  if (loading) return <Section title="Executive Overview"><SectionLoading /></Section>;
-  if (error || !data)
-    return <Section title="Executive Overview"><ErrorBox error={error || "No data"} onRetry={retry} /></Section>;
-  const quarters = data.quarterly_matrix.map((q) => ({ label: q.quarter, joined: q.joined_count, revenue: q.revenue }));
-  return (
-    <Section title="Executive Overview">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-        <Tile label="Headcount" value={num(data.headcount)} to="employees" sub="active employees" />
-        <Tile label="Customers" value={num(data.customer_count)} to="customers" tone="neutral" sub="active customers" />
-        <Tile label="Projects" value={num(data.project_count)} to="projects" tone="success" sub="active projects" />
-      </div>
-      <Panel title="Quarter by quarter" hint="candidates joined and revenue billed, per financial-year quarter — tick a series or a quarter">
-        <FilteredBars rowFilter rowLabel="Quarters" data={quarters} format={(v) => (v >= 1000 ? inrCompact(v) : num(v))}
-                      barLink={(_r, s) => (s === "joined" ? "profiles?f_stage=joined" : "reports?tab=revenue&period=quarter")}
-                      series={[{ key: "revenue", label: "Revenue", color: 0 }, { key: "joined", label: "Joined", color: 2, defaultOff: true }]} />
-      </Panel>
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Panel title="Opportunity funnel" hint="deals by pipeline stage, today">
-          <FilteredBars rowFilter rowLabel="Stages" height={220} data={funnelData(data.opportunity_funnel, "stage")} barLink={() => "opportunities"}
-                        series={[{ key: "count", label: "Opportunities", color: 0 }]} />
-        </Panel>
-        <Panel title="Requirement funnel" hint="positions by sourcing status, today">
-          <FilteredBars rowFilter rowLabel="Statuses" height={220} data={funnelData(data.requirement_funnel, "status")} barLink={() => "opportunities"}
-                        series={[{ key: "count", label: "Requirements", color: 3 }]} />
-        </Panel>
-      </div>
-    </Section>
-  );
-}
-
-/* ---------- Requirements overview (Sales / Sales_Head / RMG) ---------- */
-
-function RequirementsSection() {
-  const { data, loading, error, retry } = useDashData<RequirementsData>("/api/dashboard/requirements");
-  if (loading) return <Section title="Requirements Overview"><SectionLoading /></Section>;
-  if (error || !data)
-    return <Section title="Requirements Overview"><ErrorBox error={error || "No data"} onRetry={retry} /></Section>;
-  const days = (v: number | null) => (v === null || v === undefined ? "—" : `${v} days`);
-  const total = data.positions.open + data.positions.filled;
-  const fillPct = total ? (data.positions.filled / total) * 100 : null;
-  const fillState: StateTone = fillPct === null ? "none" : fillPct >= 80 ? "ok" : fillPct >= 50 ? "warn" : "bad";
-  const approvalDays = data.avg_days_in_stage.submission_to_sales_head_approval;
-  const reviewDays = data.avg_days_in_stage.sales_head_to_engineering;
-  const turnState = (d: number | null): StateTone => (d === null ? "none" : d <= 2 ? "ok" : d <= 5 ? "warn" : "bad");
-  return (
-    <Section title="Requirements Overview">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Tile label="Positions open" value={num(data.positions.open)} to="opportunities" tone={data.positions.open ? "warning" : "success"} sub="non-terminal requirements" />
-        <Tile label="Positions filled" value={num(data.positions.filled)} to="opportunities" tone="success" sub="fulfilled requirements" />
-        <Tile label="Submit → Sales Head" value={days(approvalDays)} tone={turnState(approvalDays) === "ok" ? "success" : turnState(approvalDays) === "warn" ? "warning" : "danger"} sub="average approval turnaround" />
-        <Tile label="Sales Head → RMG review" value={days(reviewDays)} tone={turnState(reviewDays) === "ok" ? "success" : turnState(reviewDays) === "warn" ? "warning" : "danger"} sub="average review turnaround" />
-      </div>
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,20rem),1fr]">
-        <Panel title="Fill rate" hint="filled ÷ (open + filled)" action={<span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${STATE_CHIP[fillState]}`}>{pct(fillPct, 0)}</span>}>
-          <Speedometer value={fillPct ?? 0} max={100} marker={80} markerLabel="goal" state={fillState} label="Fill rate" caption="filled" format={(v) => `${Math.round(v)}%`} />
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <MiniStat k="Filled" v={num(data.positions.filled)} tone="ok" />
-            <MiniStat k="Open" v={num(data.positions.open)} tone={data.positions.open ? "warn" : undefined} />
-          </div>
-        </Panel>
-        <Panel title="Requirement funnel" hint="positions by sourcing status, today — tick a status to compare">
-          <FilteredBars rowFilter rowLabel="Statuses" data={funnelData(data.funnel, "status")} barLink={() => "opportunities"}
-                        series={[{ key: "count", label: "Requirements", color: 0 }]} />
-        </Panel>
-      </div>
-    </Section>
   );
 }
 
@@ -774,9 +675,6 @@ export function CrmDashboardPage() {
   const showBilling = useHasRole("Finance", "Sales_Head") || Boolean(me.sees_team);
   // Proformas Finance returned are a tile in "My work today" (26 Oct 2026, user
   // ask: no big panel) — the server adds it for whoever `returned_proformas.may_see`.
-  // The Sales → TA control tower (23 Sep 2026): every desk except a pure
-  // HR / Finance login reads the same positions, onboardings and pace.
-  const showHiringTower = useShowsHiringTower();
   // An interviewer (panel-only login, 10 Oct 2026) gets their own dashboard —
   // today's interviews, feedback owed, the next week, recent verdicts — and
   // nothing else: no work-desk tiles, no hiring tower, no Start-here card.
@@ -842,11 +740,8 @@ export function CrmDashboardPage() {
           {showBenchCost && <BenchSnapshot />}
           {showCompanyFinance &&<CeoDashboard tabs={showBilling ? ["finance", "billing"] : ["finance"]} canSetTargets={canSetTargets}
             showOnAccount={(me.roles ?? []).includes("Finance")} />}
-          {showHiringTower && <HiringControlTower />}
           {showPoExpiry && <PoExpiryPanel />}
           {showBench && <BenchCard />}
-          {showExecutive && <ExecutiveSection />}
-          {showRequirements && <RequirementsSection />}
           {showRmg && <RmgSection />}
           {showTa && <TaSection />}
           {showTaTracking && <TaTrackingSection mine />}

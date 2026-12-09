@@ -505,21 +505,21 @@ export function BenchPersonPage() {
             </Card>
             <Card title="Skills" icon={ListTodo}>
               {p.skills.length ? <div className="flex flex-wrap gap-1.5">{p.skills.map((s) => <span key={s} className={`${chip} bg-brand-50 text-brand-700 dark:bg-brand-900/30 dark:text-brand-200`}>{s}</span>)}</div>
-                : <p className="text-sm text-muted">No skills on the employee record — they appear on the resume once added.</p>}
+                : <p className="text-sm text-muted">No skills yet — the employee can add them from My Workspace ▸ My details.</p>}
             </Card>
             <Card title="Before Karnex" icon={Briefcase}>
               {p.previous_companies.length ? (
                 <ul className="space-y-1.5 text-sm">{p.previous_companies.map((c, i) => (
                   <li key={i}><b className="text-primary">{c.company}</b>{c.title && ` · ${c.title}`} <span className="text-xs text-muted">{fmtDateShort(c.from)} → {c.current ? "present" : fmtDateShort(c.to)}</span></li>
                 ))}</ul>
-              ) : <p className="text-sm text-muted">No previous companies on record.</p>}
+              ) : <p className="text-sm text-muted">No previous companies yet — the employee adds them in My Workspace ▸ My details.</p>}
             </Card>
             <Card title="Education" icon={GraduationCap}>
               {p.education.length ? (
                 <ul className="space-y-1.5 text-sm">{p.education.map((e, i) => (
                   <li key={i}><b className="text-primary">{e.course}</b>{e.specialization && ` (${e.specialization})`}{e.university && ` · ${e.university}`} <span className="text-xs text-muted">{e.end ? fmtDateShort(e.end) : ""}</span></li>
                 ))}</ul>
-              ) : <p className="text-sm text-muted">No education on record.</p>}
+              ) : <p className="text-sm text-muted">No education yet — the employee adds it in My Workspace ▸ My details.</p>}
             </Card>
           </div>
           <div className="space-y-4">
@@ -528,7 +528,10 @@ export function BenchPersonPage() {
                 <li><Mail size={13} className="mr-1.5 inline" />{p.email}</li>
                 {p.phone && <li><Phone size={13} className="mr-1.5 inline" />{p.phone}</li>}
                 {p.work_location && <li><MapPin size={13} className="mr-1.5 inline" />{p.work_location}</li>}
-                <li><CalendarClock size={13} className="mr-1.5 inline" />Joined {fmtDateShort(p.date_of_joining)}</li>
+                {p.trainee_joined_date && p.trainee_joined_date !== p.date_of_joining && (
+                  <li><CalendarClock size={13} className="mr-1.5 inline" />Joined as trainee {fmtDateShort(p.trainee_joined_date)}</li>
+                )}
+                <li><CalendarClock size={13} className="mr-1.5 inline" />{p.trainee_joined_date ? "Full-time from" : "Joined"} {fmtDateShort(p.date_of_joining)}</li>
               </ul>
               {p.cv_url && <div className="mt-2 text-sm">Uploaded CV: <FileLink url={p.cv_url} label="Open" downloadName={p.name} /></div>}
             </Card>

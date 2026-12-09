@@ -29,7 +29,7 @@ type Toast = (m: string, k?: "ok" | "err") => void;
 export type StepStatus = "locked" | "open" | "done";
 export type TrainingFile = {
   key: string; name: string; size: number | null; mime: string | null; kind: string; source: string;
-  url?: string; preview_url?: string; modified?: string | null;
+  url?: string; preview_url?: string; pdf_url?: string; modified?: string | null;
   /** The employee's progress on this file (learning payloads only). */
   status?: StepStatus; label?: string; has_test?: boolean; questions?: number; pass_mark?: number | null;
   attempts?: number; best_score?: number | null; last_score?: number | null; passed?: boolean | null;
@@ -135,6 +135,11 @@ export function FileViewer({ file }: { file: TrainingFile }) {
   }
   // eslint-disable-next-line jsx-a11y/media-has-caption
   if (file.kind === "audio") return <audio key={file.url} src={file.url} controls className="w-full" />;
+  if (file.pdf_url) {
+    // 9 Dec 2026: PowerPoint / Word / Excel from OneDrive are shown as the PDF OneDrive
+    // makes of them — readable and zoomable on a phone as on a laptop.
+    return <OfficeAsPdf file={file} />;
+  }
   if (file.preview_url) {
     return <iframe key={file.preview_url} title={file.name} src={file.preview_url}
                    className="h-[72vh] w-full rounded-card border border-subtle bg-white" />;
@@ -148,6 +153,34 @@ export function FileViewer({ file }: { file: TrainingFile }) {
       <p className="text-sm text-secondary">This file type opens in its own app.</p>
       <a className="inline-flex items-center gap-1.5 rounded-control bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white"
          href={`${file.url}&download=1`}><Download size={14} /> Download {file.name}</a>
+    </div>
+  );
+}
+
+/** PURE — "BLE_session 1.pptx" → "BLE_session 1.pdf". */
+export function pdfTitle(name: string): string {
+  const base = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
+  return `${base || "file"}.pdf`;
+}
+
+function OfficeAsPdf({ file }: { file: TrainingFile }) {
+  const [viewer, setViewer] = useState(false);
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="h-[60vh] overflow-hidden rounded-card border border-subtle sm:h-[72vh]">
+        {viewer && file.preview_url
+          ? <iframe key={file.preview_url} title={file.name} src={file.preview_url} className="h-full w-full bg-white" />
+          : <FilePreviewPane key={file.pdf_url} url={file.pdf_url!} title={pdfTitle(file.name)} />}
+      </div>
+      <p className="text-xs text-muted">
+        {viewer ? "Showing the Office viewer." : "Shown as a PDF — the first open of a large file can take a few seconds."}
+        {file.preview_url && (
+          <button type="button" onClick={() => setViewer((v) => !v)}
+            className="ml-2 font-semibold text-brand-700 underline-offset-2 hover:underline dark:text-brand-300">
+            {viewer ? "Back to the PDF view" : "Try the Office viewer instead"}
+          </button>
+        )}
+      </p>
     </div>
   );
 }

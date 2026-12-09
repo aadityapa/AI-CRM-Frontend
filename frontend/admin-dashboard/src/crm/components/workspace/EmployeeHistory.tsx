@@ -26,6 +26,7 @@ import { ConfirmModal, ErrorBox, Modal, btnPrimary, btnSecondary, inputCls } fro
 import { BenchCard as Card, chip } from "../bench/BenchParts";
 import { APP_LOOK, type AppState } from "./EmployeePortal";
 import { fmtDateShort } from "../../../lib/datetime";
+import { ReferralPolicyCard } from "./ReferralPolicy";
 
 type Toast = (m: string, k?: "ok" | "err") => void;
 
@@ -408,6 +409,7 @@ export function ReferFriend({ toast }: { toast: Toast }) {
           <span className="rounded-full bg-white/20 px-2.5 py-1 font-semibold">{counts.joined} joined</span>
         </div>
       </div>
+      <ReferralPolicyCard toast={toast} />
       <Card title="My referrals" icon={HeartHandshake}>
         {rows.length === 0 ? (
           <p className="text-sm text-muted">Nobody referred yet. Your first referral shows here with where it stands.</p>

@@ -57,7 +57,6 @@ import {
 import { GlassToggle, MoneyStoryChart } from "./MoneyStoryChart";
 import { SpotLine, StoryChart, STORY_THEMES, paletteColor, type StoryRow, type StorySeries } from "./StoryChart";
 import {
-  NetRevenuePanel, PredictedRevenuePanel, TdsCollectionPanel,
   type ForecastData, type NetData, type TdsData,
 } from "./FinanceForecastPanels";
 
@@ -632,7 +631,6 @@ function FinanceTab({ d, period, showOnAccount = false }: { d: FinanceData; peri
   const target = scoped ? null : isFy ? t.fy_target : t.month_target;
   const attainment = isFy ? t.fy_attainment_pct : t.month_attainment_pct;
   const gap = target === null ? null : Math.max(0, target - h.billed);
-  const cash = d.cashflow;
   // Past + current months, plus the months to come that carry a prediction (4 Nov 2026).
   const monthly = moneyRows(d.monthly.filter((r) => !r.future || r.predicted != null));
   // 5 Nov 2026 — "Counted by": the invoice's work month (the dashboard's rule) or
@@ -659,8 +657,6 @@ function FinanceTab({ d, period, showOnAccount = false }: { d: FinanceData; peri
   const scopeIds = { customer_id: d.filters?.customer_id, project_id: d.filters?.project_id, branch_id: d.filters?.branch_id };
   // 29 Oct 2026 — every bar opens the drill page of its series, zoomed to that bar.
   const monthBar = (r: Record<string, unknown>, s: string) => bucketLink(moneyMetric(s), r.key, scopeIds);
-  const customerBar = (r: Record<string, unknown>, s: string) =>
-    insightLink(moneyMetric(s), period, { customer_id: rowCid(r) ?? d.filters?.customer_id, project_id: d.filters?.project_id, branch_id: d.filters?.branch_id });
 
   return (
     <div className="space-y-4">
@@ -781,71 +777,8 @@ function FinanceTab({ d, period, showOnAccount = false }: { d: FinanceData; peri
       {/* 25 Nov 2026 (user ask): the three dials — period target · collection rate ·
           gross margin / overdue share — are gone from this tab; the same figures are
           the Target, Received, Total Due, Overdue and Gross margin / Ready to bill tiles. */}
-      {/* 2b · What is coming (4 Nov 2026): predicted revenue, net revenue, TDS. */}
-      <PredictedRevenuePanel f={d.forecast} />
-      <div className="grid gap-4 xl:grid-cols-2">
-        <NetRevenuePanel net={d.net} monthly={d.monthly} showCost={showCost} />
-        <TdsCollectionPanel tds={d.tds} />
-      </div>
-
-      {/* 3 · Where the money is — four bar charts, each with its own ticks. */}
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Panel title="Who we bill" hint={d.concentration.risk ? `${d.concentration.top_customer} is ${pct(d.concentration.top1_share_pct, 0)} of billing — concentration risk` : `top 3 = ${pct(d.concentration.top3_share_pct, 0)} of billing`}
-               action={d.concentration.risk ? <StateChip state="warn">Concentrated</StateChip> : undefined}>
-          {d.top_customers.length ? (
-            <FilteredBars rowFilter rowLabel="Customers" format={inrCompact} height={220} barLink={customerBar}
-                          data={d.top_customers.map((r) => ({ label: r.customer, customer_id: r.customer_id, billed: r.billed, share: r.share_pct ?? 0 }))}
-                          series={[{ key: "billed", label: "Billed", color: 0 }, { key: "share", label: "Share %", color: 3, defaultOff: true }]} />
-          ) : <p className="text-sm text-muted">No billing in this period.</p>}
-        </Panel>
-
-        <Panel title="Cash flow — next 3 months"
-               hint={showCost ? `as of ${fmtDay(cash.as_of)} · what lands each month vs the people cost that month` : `as of ${fmtDay(cash.as_of)} · what should land each month from open invoices`}
-               action={showCost ? <StateChip state={cash.covers_cost ? "ok" : "bad"}>{cash.covers_cost ? "Covers cost" : "Short"}</StateChip> : undefined}>
-          <FilteredBars rowFilter rowLabel="Months" format={inrCompact} height={200}
-                        barLink={(_r, s) => (s === "people_cost" ? insightLink("margin", period, scopeIds) : insightLink("outstanding", period, scopeIds))}
-                        clickHint={showCost ? "Click a bar: money due → the open invoices · people cost → who it is for" : "Click a bar: the open invoices behind it"}
-                        data={cash.months.map((r) => ({ label: r.label, expected: r.expected, at_pace: r.expected_at_pace, people_cost: r.people_cost, net: r.net_at_pace }))}
-                        series={[{ key: "at_pace", label: "Expected in (our pace)", color: 2 }, { key: "expected", label: "On agreed terms", color: 1, defaultOff: showCost },
-                                 ...(showCost ? [{ key: "people_cost", label: "People cost", color: 6 }, { key: "net", label: "Net", color: 0, defaultOff: true }] : [])]} />
-          <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4">
-            <MiniStat k="Expected in" v={inrCompact(cash.expected_total_at_pace)} tone="ok" hint={`${inrCompact(cash.expected_total)} on agreed terms`} />
-            {showCost ? <>
-              <MiniStat k="People cost out" v={inrCompact(cash.people_cost_total)} />
-              <MiniStat k="Net" v={inrCompact(cash.net_total_at_pace)} tone={cash.net_total_at_pace >= 0 ? "ok" : "bad"} />
-            </> : <>
-              <MiniStat k="On agreed terms" v={inrCompact(cash.expected_total)} />
-              <MiniStat k="Days paid late" v={`${num(cash.slip_days ?? 0)} d`} hint="average days past due of last year's receipts" />
-            </>}
-            <MiniStat k="Overdue to chase" v={inrCompact(cash.overdue.amount)} tone={cash.overdue.amount > 0 ? "warn" : "ok"} hint={`${cash.overdue.count} invoice(s)`} />
-          </div>
-          {cash.unbilled_ready.amount > 0 && (
-            <p className="mt-3 text-xs text-secondary">{inrCompact(cash.unbilled_ready.amount)} approved but not yet invoiced ({cash.unbilled_ready.count}) — the cheapest lever.</p>
-          )}
-        </Panel>
-
-        <Panel title="Receivables ageing" hint={`${inrCompact(d.ageing.overdue_total)} overdue · by days past due`}
-               action={d.ageing.overdue_90_plus > 0 ? <StateChip state="bad">{inrCompact(d.ageing.overdue_90_plus)} past 90 d</StateChip> : undefined}>
-          {d.ageing.buckets.length ? (
-            <FilteredBars rowFilter rowLabel="Buckets" format={inrCompact} height={200}
-                          barLink={(r) => insightLink(/not|current|0\s*[–-]\s*0/i.test(String(r.label)) ? "outstanding" : "overdue", period, scopeIds)}
-                          data={d.ageing.buckets.map((b) => ({ label: b.label, amount: b.amount, invoices: b.count }))}
-                          series={[{ key: "amount", label: "Outstanding", color: 5 }, { key: "invoices", label: "Invoices", color: 7, defaultOff: true }]} />
-          ) : <p className="text-sm text-muted">Nothing outstanding.</p>}
-          {d.ageing.top_overdue_customers.length > 0 && (
-            <p className="mt-3 text-xs text-secondary">Owes most: {d.ageing.top_overdue_customers.slice(0, 3).map((r) => `${r.customer} ${inrCompact(r.overdue)}`).join(" · ")}</p>
-          )}
-        </Panel>
-
-        <Panel title="Billing by engagement type" hint="T&M · Work package · Fixed price · Retainer">
-          {d.by_type.length ? (
-            <FilteredBars rowFilter rowLabel="Types" format={inrCompact} height={220}
-                          barLink={() => insightLink("billed", period, scopeIds)}
-                          data={d.by_type.map((r) => ({ label: r.label, billed: r.billed, share: r.share_pct ?? 0, invoices: r.invoices }))}
-                          series={[{ key: "billed", label: "Billed", color: 0 }, { key: "share", label: "Share %", color: 3, defaultOff: true }, { key: "invoices", label: "Invoices", color: 7, defaultOff: true }]} />
-          ) : <p className="text-sm text-muted">No billing in this period.</p>}
-        </Panel>
-      </div>
+      {/* 9 Dec 2026 (user ask): Predicted revenue, Net revenue, TDS collection, Who we bill,
+          Cash flow, Receivables ageing and Billing by engagement type are removed from this tab. */}
     </div>
   );
 }

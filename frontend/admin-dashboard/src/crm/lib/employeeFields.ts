@@ -32,6 +32,8 @@ export type EmpField = {
   upper?: boolean;
   maxLength?: number;
   hint?: string;
+  /** Shown (and counted) only for a trainee — see `isTrainee`. */
+  traineeOnly?: boolean;
 };
 
 export type EmpCardKey = "job" | "personal" | "attendance";
@@ -46,6 +48,27 @@ export const EMPLOYMENT_TYPES = [
   { value: "Contract", label: "Contract / Consultant" },
   { value: "Intern", label: "Intern" },
 ];
+
+/** A trainee: designation / role says "Trainee", or employment type Intern
+ *  (9 Dec 2026, user decision: either of the two). PURE. */
+export function isTrainee(emp: Record<string, any> | null | undefined): boolean {
+  if (!emp) return false;
+  if (emp.employment_type === "Intern") return true;
+  return /trainee/i.test(`${emp.designation_name || ""} ${emp.designation || ""} ${emp.role_title || ""}`);
+}
+
+/** Does this field belong on this employee's page? A trainee-only field shows
+ *  for a trainee, and stays once recorded (kept after they go full-time). */
+export function fieldApplies(emp: Record<string, any>, f: EmpField): boolean {
+  return !f.traineeOnly || isTrainee(emp) || isFilled(emp, f);
+}
+
+/** The day they started with Karnex: the earlier of the trainee joined date
+ *  and the full-time date of joining (the bench counts from here). PURE. */
+export function karnexStart(emp: Record<string, any> | null | undefined): string | null {
+  const ds = [emp?.trainee_joined_date, emp?.date_of_joining].filter(Boolean).map((d: string) => String(d).slice(0, 10));
+  return ds.length ? ds.sort()[0] : null;
+}
 
 /** "Full_Time" → "Full-Time"; an unknown stored value is shown as typed. PURE. */
 export function employmentTypeLabel(v?: string | null): string {
@@ -67,7 +90,12 @@ export const EMPLOYEE_CARDS: Record<EmpCardKey, { title: string; subtitle: strin
     fields: [
       { key: "employee_code", label: "Employee ID", kind: "text", core: true, placeholder: "e.g. 324" },
       { key: "email", label: "Official email", kind: "email", core: true, mandatory: true },
-      { key: "date_of_joining", label: "Date of joining", kind: "date", core: true },
+      /* Trainees only (9 Dec 2026): the day they joined as a trainee; Date of
+         joining stays the full-time date. The bench counts from the earlier. */
+      { key: "trainee_joined_date", label: "Trainee joined date", kind: "date", core: true, traineeOnly: true,
+        hint: "The day they joined Karnex as a trainee — the bench is counted from here" },
+      { key: "date_of_joining", label: "Date of joining", kind: "date", core: true,
+        hint: "For a trainee: the day they became full-time" },
       { key: "employment_type", label: "Employment type", kind: "select", core: true, options: EMPLOYMENT_TYPES },
       { key: "department_id", label: "Department", kind: "ref", ref: "departments", display: "department_name", core: true },
       { key: "designation_id", label: "Designation", kind: "ref", ref: "designations", display: "designation_name", core: true },
@@ -131,12 +159,12 @@ export function isFilled(emp: Record<string, any>, f: EmpField): boolean {
 
 /** Core fields plus any optional field that holds something. */
 export function visibleFields(emp: Record<string, any>, fields: EmpField[]): EmpField[] {
-  return fields.filter((f) => f.core || isFilled(emp, f));
+  return fields.filter((f) => fieldApplies(emp, f) && (f.core || isFilled(emp, f)));
 }
 
 /** Optional fields still blank — what "Add more details" offers. */
 export function hiddenFields(emp: Record<string, any>, fields: EmpField[]): EmpField[] {
-  return fields.filter((f) => !f.core && !isFilled(emp, f));
+  return fields.filter((f) => fieldApplies(emp, f) && !f.core && !isFilled(emp, f));
 }
 
 /** Core fields not yet recorded, card by card (the completeness ring). */
@@ -146,15 +174,16 @@ export function missingCore(
   const out: { card: EmpCardKey; field: EmpField }[] = [];
   (Object.keys(EMPLOYEE_CARDS) as EmpCardKey[]).forEach((card) => {
     EMPLOYEE_CARDS[card].fields.forEach((f) => {
-      if (f.core && f.kind !== "toggle" && !skip(f) && !isFilled(emp, f)) out.push({ card, field: f });
+      if (f.core && f.kind !== "toggle" && !skip(f) && fieldApplies(emp, f) && !isFilled(emp, f)) out.push({ card, field: f });
     });
   });
   return out;
 }
 
-export function coreCount(skip: (f: EmpField) => boolean = () => false): number {
+export function coreCount(skip: (f: EmpField) => boolean = () => false, emp?: Record<string, any>): number {
   return (Object.values(EMPLOYEE_CARDS)).reduce(
-    (n, c) => n + c.fields.filter((f) => f.core && f.kind !== "toggle" && !skip(f)).length, 0);
+    (n, c) => n + c.fields.filter((f) => f.core && f.kind !== "toggle" && !skip(f)
+      && (emp ? fieldApplies(emp, f) : !f.traineeOnly)).length, 0);
 }
 
 /** The form's starting value for one field. */
