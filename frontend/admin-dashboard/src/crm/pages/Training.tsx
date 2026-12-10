@@ -20,7 +20,8 @@ import { FLOW_BTN } from "../components/flowButtons";
 import {
   ClosePlanDialog, LEVEL_WORDS, useTrainingWriter, PlanDialog, STATUS_LOOK, TrainingInterviewDialog, type PlanStatus, type TrainingPlan,
 } from "../components/training/TrainingParts";
-import { useSessionState } from "../lib/pageState";
+import { usePageTab, useSessionState } from "../lib/pageState";
+import { LearnersOverview } from "../components/training/LearnersOverview";
 import { fmtDateShort, fmtDateTime12 } from "../../lib/datetime";
 
 type Analytics = {
@@ -51,7 +52,33 @@ function Bar({ pct }: { pct: number | null }) {
 
 /* ================================================================ list (Bench ▸ Training) */
 
+/** Bench & Deployed ▸ Training plans (10 Dec 2026): opens on everyone's courses and test
+ *  scores, one row a person (`LearnersOverview`); "Skill plans" is the re-interview plans list. */
 export function TrainingPlansView() {
+  const [mode, setMode] = usePageTab<"courses" | "plans">("sub", "courses", ["courses", "plans"]);
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Training view">
+        {([["courses", "Courses & test scores", GraduationCap], ["plans", "Skill plans · re-interview", Target]] as const).map(([key, label, Icon]) => (
+          <button key={key} type="button" role="tab" aria-selected={mode === key} onClick={() => setMode(key)}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-semibold ring-1 ring-inset ${
+              mode === key ? "bg-brand-600 text-white ring-brand-600" : "text-secondary ring-subtle hover:bg-surface-2"}`}>
+            <Icon size={14} /> {label}
+          </button>
+        ))}
+      </div>
+      {mode === "courses" && (
+        <LearnersOverview url="/api/training-library/learners" storageKey="bench.learners"
+          personHref={(id, sec) => `bench/${id}?sec=${sec}`}
+          remindUrl={(id) => `/api/training-library/learners/${id}/remind`}
+          emptyHint="Nobody has been given a course yet. Open a person ▸ Training courses ▸ Give training." />
+      )}
+      {mode === "plans" && <SkillPlansView />}
+    </div>
+  );
+}
+
+function SkillPlansView() {
   const [status, setStatus] = useSessionState("training.status", "open");
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<TrainingPlan[] | null>(null);

@@ -32,6 +32,7 @@ import { usePageTab } from "../lib/pageState";
 import { fmtDateShort } from "../../lib/datetime";
 import { LearningProgressPanel } from "../components/training/LearningParts";
 import { TestResultsPanel } from "../components/training/TestResults";
+import { LearnersOverview } from "../components/training/LearnersOverview";
 
 type Toast = (m: string, k?: "ok" | "err") => void;
 export type TeamRow = BenchRow & { level: number; reports_to: string | null; reports_to_id: number | null; training?: unknown };
@@ -73,6 +74,8 @@ export function MyTeamPage() {
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
   const [flag, setFlag] = useState<Flag>("");
+  // People | Training (10 Dec 2026): everyone's courses and test scores on one page.
+  const [view, setView] = usePageTab<"people" | "training">("view", "people", ["people", "training"]);
   const load = useCallback(async () => {
     setError("");
     try {
@@ -98,6 +101,24 @@ export function MyTeamPage() {
         ]}
         actions={<button type="button" className={HERO_BTN} onClick={() => void load()}><RefreshCw size={14} /> Refresh</button>} />
 
+      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="My team view">
+        {([["people", "People", Users], ["training", "Training · courses & tests", GraduationCap]] as const).map(([key, label, Icon]) => (
+          <button key={key} type="button" role="tab" aria-selected={view === key} onClick={() => setView(key)}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-semibold ring-1 ring-inset ${
+              view === key ? "bg-brand-600 text-white ring-brand-600" : "text-secondary ring-subtle hover:bg-surface-2"}`}>
+            <Icon size={14} /> {label}
+          </button>
+        ))}
+      </div>
+
+      {view === "training" && (
+        <LearnersOverview url="/api/my-workspace/learning/team-overview" storageKey="team.learners"
+          personHref={(id, sec) => `my-team/${id}?sec=${sec}`}
+          remindUrl={(id) => `/api/my-workspace/learning/team/${id}/remind`}
+          emptyHint="Nobody on your team has been given a course yet. Open a person ▸ Training ▸ Give training." />
+      )}
+
+      {view === "people" && (<>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat icon={Users} label="Team" value={c.team} sub={`${c.direct} report directly`} tone="from-indigo-500 to-violet-600" />
         <Stat icon={CalendarCheck2} label="Logged today" value={`${c.team - c.not_logged_today} / ${c.team}`} sub={c.not_logged_today ? `${c.not_logged_today} not yet` : "everyone"} tone={c.not_logged_today ? "from-amber-500 to-orange-600" : "from-emerald-500 to-teal-600"} onClick={() => setFlag("not_logged_today")} />
@@ -124,6 +145,7 @@ export function MyTeamPage() {
         {rows.map((r) => <TeamCard key={r.id} r={r} today={data.today} />)}
       </div>
       <p className="text-[11px] text-muted">Billing rates and the RMG desk's internal filing are never shown here. A person is on your team when HR set you as their reporting manager on the Employees record.</p>
+      </>)}
     </div>
   );
 }
