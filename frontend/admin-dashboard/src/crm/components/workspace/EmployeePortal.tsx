@@ -671,20 +671,25 @@ export function OpenPositions({ toast, resumePercent, goResume, focus, variant =
 
 /* ------------------------------------------------------------------ applications */
 
-export function MyApplications({ go }: { go: (sec: string) => void }) {
-  const { data, error, load } = useLoad<Application[]>("/api/my-workspace/applications");
+export function MyApplications({ go, base = "/api/my-workspace", who }: {
+  go?: (sec: string) => void;
+  /** Read someone else's (a reporting manager: `/api/my-workspace/team/{id}`). */
+  base?: string; who?: string;
+}) {
+  const { data, error, load } = useLoad<Application[]>(`${base}/applications`);
+  const heading = who ? `${who}'s applications` : "My applications";
   if (error) return <ErrorBox error={error} onRetry={load} />;
   if (!data) return <div className="p-4 text-sm text-muted">Loading…</div>;
   if (!data.length) {
     return (
-      <Card title="My applications" icon={Send}>
-        <p className="text-sm text-muted">You have not applied to a position yet.</p>
-        <button type="button" className="mt-2 text-sm font-semibold text-brand-600 hover:underline" onClick={() => go("opportunities")}>See open positions →</button>
+      <Card title={heading} icon={Send}>
+        <p className="text-sm text-muted">{who ? `${who} has not applied to a position yet.` : "You have not applied to a position yet."}</p>
+        {go && <button type="button" className="mt-2 text-sm font-semibold text-brand-600 hover:underline" onClick={() => go("opportunities")}>See open positions →</button>}
       </Card>
     );
   }
   return (
-    <Card title="My applications" icon={Send}>
+    <Card title={heading} icon={Send}>
       <ul className="divide-y divide-subtle">
         {data.map((a) => (
           <li key={a.profile_id} className="flex flex-wrap items-center gap-3 py-2.5">
@@ -697,7 +702,7 @@ export function MyApplications({ go }: { go: (sec: string) => void }) {
           </li>
         ))}
       </ul>
-      <p className="mt-2 text-[11px] text-muted">Only the step your application is at is shown. TA keeps you posted on the next interview.</p>
+      <p className="mt-2 text-[11px] text-muted">{who ? "Only the step each application is at is shown." : "Only the step your application is at is shown. TA keeps you posted on the next interview."}</p>
     </Card>
   );
 }
@@ -727,16 +732,20 @@ const BAND_LOOK: Record<string, string> = {
 };
 const BAND_WORD: Record<string, string> = { strong: "Strong", partial: "Partly right", weak: "Needs work", skipped: "Skipped", unscored: "Not scored" };
 
-export function MyInterviewReports() {
-  const { data, error, load } = useLoad<InterviewRow[]>("/api/my-workspace/interviews");
+export function MyInterviewReports({ base = "/api/my-workspace", who }: {
+  /** Read someone else's (a reporting manager: `/api/my-workspace/team/{id}`). */
+  base?: string; who?: string;
+} = {}) {
+  const { data, error, load } = useLoad<InterviewRow[]>(`${base}/interviews`);
   const [open, setOpen] = useState<InterviewRow | null>(null);
+  const heading = who ? `${who}'s AI interviews` : "My AI interviews";
   if (error) return <ErrorBox error={error} onRetry={load} />;
-  if (!data) return <div className="p-4 text-sm text-muted">Loading your interviews…</div>;
+  if (!data) return <div className="p-4 text-sm text-muted">{who ? "Loading the interviews…" : "Loading your interviews…"}</div>;
   if (!data.length) {
-    return <Card title="My AI interviews" icon={Sparkles}><p className="text-sm text-muted">No AI interview yet. When you take one, its report appears here.</p></Card>;
+    return <Card title={heading} icon={Sparkles}><p className="text-sm text-muted">{who ? `${who} has not taken an AI interview yet. When they do, the report appears here.` : "No AI interview yet. When you take one, its report appears here."}</p></Card>;
   }
   return (
-    <Card title="My AI interviews" icon={Sparkles}>
+    <Card title={heading} icon={Sparkles}>
       <div className="grid gap-3 md:grid-cols-2">
         {data.map((i) => (
           <article key={`${i.kind}-${i.id}`} className={`rounded-card border border-subtle p-3 ${i.voided ? "opacity-60" : ""}`}>
@@ -761,19 +770,21 @@ export function MyInterviewReports() {
             <div className="mt-2 flex justify-end">
               <button type="button" disabled={!i.has_report} onClick={() => setOpen(i)}
                 className="inline-flex items-center gap-1 rounded-control bg-brand-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-brand-700 disabled:opacity-40">
-                <BookOpenCheck size={13} /> {i.has_report ? "Open my report" : "Report not ready"}
+                <BookOpenCheck size={13} /> {i.has_report ? (who ? "Open report" : "Open my report") : "Report not ready"}
               </button>
             </div>
           </article>
         ))}
       </div>
-      {open && <InterviewReportModal row={open} onClose={() => setOpen(null)} />}
+      {open && <InterviewReportModal row={open} base={base} who={who} onClose={() => setOpen(null)} />}
     </Card>
   );
 }
 
-export function InterviewReportModal({ row, onClose }: { row: InterviewRow; onClose: () => void }) {
-  const { data, error, load } = useLoad<Report>(`/api/my-workspace/interviews/${row.kind}/${encodeURIComponent(String(row.id))}`);
+export function InterviewReportModal({ row, onClose, base = "/api/my-workspace", who }: {
+  row: InterviewRow; onClose: () => void; base?: string; who?: string;
+}) {
+  const { data, error, load } = useLoad<Report>(`${base}/interviews/${row.kind}/${encodeURIComponent(String(row.id))}`);
   const [openQ, setOpenQ] = useState<number | null>(null);
   return (
     <Modal title={`${row.kind_label} — ${row.title}`} xl onClose={onClose}>
@@ -836,7 +847,7 @@ export function InterviewReportModal({ row, onClose }: { row: InterviewRow; onCl
                     </button>
                     {openQ === q.number && (
                       <div className="space-y-2 border-t border-subtle px-3 py-2 text-sm">
-                        <div><span className="text-[11px] font-bold uppercase text-muted">Your answer</span>
+                        <div><span className="text-[11px] font-bold uppercase text-muted">{who ? `${who}'s answer` : "Your answer"}</span>
                           <p className="whitespace-pre-line text-secondary">{q.answered ? q.answer : "Skipped"}</p></div>
                         {q.got_right.length > 0 && <div className="flex gap-1.5 text-emerald-700 dark:text-emerald-300"><CheckCircle2 size={14} className="mt-0.5 shrink-0" /><span>{q.got_right.join(" · ")}</span></div>}
                         {q.missed.length > 0 && <div className="flex gap-1.5 text-amber-700 dark:text-amber-300"><XCircle size={14} className="mt-0.5 shrink-0" /><span>{q.missed.join(" · ")}</span></div>}
@@ -848,7 +859,7 @@ export function InterviewReportModal({ row, onClose }: { row: InterviewRow; onCl
               </ul>
             </section>
           )}
-          <p className="text-[11px] text-muted">These scores come from an AI reviewer reading a transcript of what you said. Use them to see what to practise next.</p>
+          <p className="text-[11px] text-muted">These scores come from an AI reviewer reading a transcript of what {who ? "was said" : "you said"}. {who ? "Use them to see what to coach next." : "Use them to see what to practise next."}</p>
         </div>
       )}
     </Modal>
@@ -857,12 +868,12 @@ export function InterviewReportModal({ row, onClose }: { row: InterviewRow; onCl
 
 /* ------------------------------------------------------------------ training */
 
-export function MyTraining({ hideEmpty }: { hideEmpty?: boolean } = {}) {
-  const { data, error, load } = useLoad<TrainingPlanRow[]>("/api/my-workspace/training");
+export function MyTraining({ hideEmpty, base = "/api/my-workspace", who }: { hideEmpty?: boolean; base?: string; who?: string } = {}) {
+  const { data, error, load } = useLoad<TrainingPlanRow[]>(`${base}/training`);
   if (error) return <ErrorBox error={error} onRetry={load} />;
   if (!data) return <div className="p-4 text-sm text-muted">Loading…</div>;
   if (!data.length && hideEmpty) return null;
-  if (!data.length) return <Card title="My training" icon={GraduationCap}><p className="text-sm text-muted">No training plan yet. RMG sets one up when you are learning a new skill.</p></Card>;
+  if (!data.length) return <Card title={who ? `${who}'s training plans` : "My training"} icon={GraduationCap}><p className="text-sm text-muted">{who ? `${who} has no skill training plan yet.` : "No training plan yet. RMG sets one up when you are learning a new skill."}</p></Card>;
   return (
     <div className="space-y-2">
     {hideEmpty && <h3 className="text-sm font-bold text-primary">Skill training plans</h3>}
@@ -888,7 +899,7 @@ export function MyTraining({ hideEmpty }: { hideEmpty?: boolean } = {}) {
               <div className="h-2 rounded-full bg-surface-2"><div className="h-2 rounded-full bg-emerald-500" style={{ width: `${p.tasks_percent ?? 0}%` }} /></div>
             </div>
             {(p.baseline != null || p.after != null) && <p className="text-xs text-secondary">AI score before {pct(p.baseline)} → after {pct(p.after)}</p>}
-            {p.scheduled && <p className="rounded-control bg-fuchsia-50 px-3 py-2 text-xs text-fuchsia-900 dark:bg-fuchsia-900/20 dark:text-fuchsia-100">{p.scheduled.kind_label} scheduled{p.scheduled.scheduled_at ? ` for ${p.scheduled.scheduled_at.replace("T", " ")}` : ""} — the link is in your email.</p>}
+            {p.scheduled && <p className="rounded-control bg-fuchsia-50 px-3 py-2 text-xs text-fuchsia-900 dark:bg-fuchsia-900/20 dark:text-fuchsia-100">{p.scheduled.kind_label} scheduled{p.scheduled.scheduled_at ? ` for ${p.scheduled.scheduled_at.replace("T", " ")}` : ""} — the link is in {who ? "their" : "your"} email.</p>}
             {p.notes && <p className="text-xs text-muted">{p.notes}</p>}
           </div>
         </Card>

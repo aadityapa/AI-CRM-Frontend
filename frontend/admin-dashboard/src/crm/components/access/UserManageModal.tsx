@@ -287,8 +287,8 @@ export function UserManageModal({ user, accessLabel, isSelf, emailPaused, action
               <Action icon={KeyRound} label="Reset password" disabled={isSelf}
                 title={isSelf ? "Use Change password on My Profile for your own account" : undefined}
                 hint="Generate a temporary one — they must change it at next sign-in" onClick={actions.resetPassword} />
-              <Action icon={Mail} label={emailPaused ? "Resume application email" : "Pause application email"}
-                hint={emailPaused ? "Their notifications are paused" : "Notifications are being sent"} onClick={actions.toggleEmail} />
+              <Action icon={Mail} label={emailPaused ? "Turn emails back on" : "Stop all emails"}
+                hint={emailPaused ? "No email goes to this login" : "Emails are being sent — stop them for a test account or a leaver"} onClick={actions.toggleEmail} />
               {user.has_employee && (
                 <Action icon={Clock} label="Employee portal access" hint="Turn their employee self-service on or off" onClick={actions.togglePortal} />
               )}

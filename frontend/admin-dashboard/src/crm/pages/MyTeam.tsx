@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, Briefcase, CalendarCheck2, CheckCircle2, ClipboardCheck, ClipboardList, FileText, GraduationCap, History,
   NotebookPen, Plus, RefreshCw, Search, UserCheck, Users, UsersRound,
-  HeartHandshake,
+  HeartHandshake, Send, Sparkles,
 } from "lucide-react";
 import { crmDelete, crmGet, crmPost, crmPut } from "../api";
 import { CrmLink, crmNavigate, useCrmParams } from "../router";
@@ -36,6 +36,7 @@ import { LearningProgressPanel } from "../components/training/LearningParts";
 import { TestResultsPanel } from "../components/training/TestResults";
 import { LearnersOverview } from "../components/training/LearnersOverview";
 import { TeamAttention } from "./employee/extras";
+import { MyApplications, MyInterviewReports, MyTraining } from "../components/workspace/EmployeePortal";
 
 type Toast = (m: string, k?: "ok" | "err") => void;
 export type TeamRow = BenchRow & { level: number; reports_to: string | null; reports_to_id: number | null; training?: unknown };
@@ -209,12 +210,14 @@ function TeamCard({ r, today }: { r: TeamRow; today: string }) {
 
 /* ------------------------------------------------------------------ one person */
 
-type Sec = "overview" | "tasks" | "activity" | "history" | "resume" | "training" | "tests" | "readiness";
+type Sec = "overview" | "ai" | "tasks" | "activity" | "history" | "resume" | "training" | "tests" | "applications" | "readiness";
 const SECTIONS: { key: Sec; label: string; icon: typeof Users }[] = [
-  { key: "overview", label: "Overview", icon: UserCheck }, { key: "tasks", label: "Tasks", icon: ClipboardList },
+  { key: "overview", label: "Overview", icon: UserCheck }, { key: "ai", label: "AI reports", icon: Sparkles },
+  { key: "tasks", label: "Tasks", icon: ClipboardList },
   { key: "activity", label: "Daily activity", icon: NotebookPen }, { key: "history", label: "History", icon: History },
   { key: "resume", label: "Resume", icon: FileText }, { key: "training", label: "Training", icon: GraduationCap },
   { key: "tests", label: "Test results", icon: ClipboardCheck },
+  { key: "applications", label: "Applications", icon: Send },
   { key: "readiness", label: "Readiness & mentor", icon: HeartHandshake },
 ];
 
@@ -344,6 +347,8 @@ export function MyTeamPersonPage() {
         </div>
       )}
 
+      {sec === "ai" && <MyInterviewReports base={`/api/my-workspace/team/${p.id}`} who={p.name} />}
+      {sec === "applications" && <MyApplications base={`/api/my-workspace/team/${p.id}`} who={p.name} />}
       {sec === "tests" && <TestResultsPanel url={`/api/my-workspace/learning/team/${p.id}/results`} employeeName={p.name} />}
       {sec === "readiness" && <PersonMentorPanel employeeId={p.id} name={p.name} />}
       {sec === "training" && (
@@ -351,6 +356,7 @@ export function MyTeamPersonPage() {
           assignUrl={`/api/my-workspace/learning/team/${p.id}`} employeeName={p.name} canAssign
           cancelUrl={(aid) => `/api/my-workspace/learning/team/assignments/${aid}`} toast={toast} />
       )}
+      {sec === "training" && <MyTraining hideEmpty base={`/api/my-workspace/team/${p.id}`} who={p.name} />}
       {sec === "resume" && (
         <ResumeEditor base={`/api/my-workspace/team/${id}/resume`} canEdit={false} toast={toast} title={`${p.name}'s resume`} />
       )}

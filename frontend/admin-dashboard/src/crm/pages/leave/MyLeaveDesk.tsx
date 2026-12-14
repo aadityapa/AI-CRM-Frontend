@@ -14,7 +14,7 @@ import { HolidayCalendarView, NextHolidaysCard } from "./HolidayCalendar";
 import { Modal, useToast, inputCls, ErrorBox } from "../../components/ui";
 import { DecisionDialog, DialogActions, DialogFailure, DialogHero, DialogSection, ReasonBox, WhatHappens, useCtrlEnter, type DecisionSpec } from "../../components/dialogKit";
 import { LoadingBlock, NotLinked, PageTitle, Panel, UnderTabs } from "../employee/parts";
-import { LongWeekendTip, MonthCalendarCard } from "../employee/extras";
+import { MonthCalendarCard } from "../employee/extras";
 import {
   STATUS_LOOK, absenceText, applyCheck, canCancel, daysByMonth, fmtDays, isAbsence, isoOf, leaveLabel, ruleWords, sumDays, whenText,
   type LeaveApp, type LeaveCard, type LeaveSummary, type Period,
@@ -434,7 +434,6 @@ export function MyLeaveDeskPage() {
                 </div>
               )}
             </Panel>
-            {data.cards.length > 0 && <LongWeekendTip holidays={data.holidays} today={todayIso()} onPlan={() => setApply(null)} />}
             </div>
             <div className="space-y-4">
               <MonthCalendarCard holidays={data.holidays} leaveDays={leaveDays} today={todayIso()} />

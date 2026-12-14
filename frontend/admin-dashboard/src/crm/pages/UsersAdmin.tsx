@@ -3,7 +3,7 @@
  * own profile details from My Profile after first login. */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { HERO_BTN, HERO_BTN_SOLID, PageHeader } from "../components/PageHeader";
-import { Lock, Plus, Send, Shield, ShieldCheck, UserCog, Crown, Briefcase, Users, Wallet } from "lucide-react";
+import { Lock, MailX, Plus, Send, Shield, ShieldCheck, UserCog, Crown, Briefcase, Users, Wallet } from "lucide-react";
 import { crmGet, crmPost, qs } from "../api";
 import type { Meta } from "../api";
 import { useHasRole, useMe } from "../CrmApp";
@@ -37,6 +37,7 @@ import {
 import { SectionHeaderBanner, WizardField, FieldLabel } from "../components/wizard";
 import { usePageTab } from "../lib/pageState";
 import { crmUrl } from "../router";
+import { EmailStopDialog } from "../components/access/EmailStopDialog";
 import { replaceAppHistory } from "../../lib/appHistory";
 
 /** Local single-screen shell — applies the shared New Opportunity wizard look
@@ -1068,6 +1069,7 @@ export function UsersAdminPage() {
   const [allRoles, setAllRoles] = useState<string[]>([]);
   const [pausedIds, setPausedIds] = useState<Set<number>>(new Set());
   const [pauseBusyId, setPauseBusyId] = useState<number | null>(null);
+  const [showStops, setShowStops] = useState(false);
   const dSearch = useDebounced(search);
   const counts = (meta as (Meta & { counts?: UserCounts }) | undefined)?.counts;
 
@@ -1281,7 +1283,7 @@ export function UsersAdminPage() {
     },
     {
       key: "_email",
-      label: "Notifications",
+      label: "Emails",
       render: (r) => {
         const paused = pausedIds.has(r.id);
         return (
@@ -1292,12 +1294,12 @@ export function UsersAdminPage() {
                 ? "bg-warning-soft text-warning"
                 : "bg-success-soft text-success"
             } disabled:opacity-50`}
-            title={paused ? "Application email is paused for this user — click to resume"
-              : "Application email is on — click to pause (e.g. when they leave)"}
+            title={paused ? "No email goes to this login — click to turn emails back on"
+              : "Emails are on — click to stop every email to this login (test accounts, leavers)"}
             disabled={pauseBusyId === r.id}
             onClick={(e) => { e.stopPropagation(); toggleEmailPause(r); }}
           >
-            {pauseBusyId === r.id ? "…" : paused ? "Paused" : "On"}
+            {pauseBusyId === r.id ? "…" : paused ? "Stopped" : "On"}
           </button>
         );
       },
@@ -1336,6 +1338,10 @@ export function UsersAdminPage() {
         ] : undefined}
         actions={hubTab === "users" ? (
           <>
+            <button className={HERO_BTN} onClick={() => setShowStops(true)}
+              title="Choose which logins get no email at all (test accounts, leavers)">
+              <MailX size={15} /> Stop emails{pausedIds.size ? ` · ${pausedIds.size}` : ""}
+            </button>
             <button className={HERO_BTN} onClick={() => setShowInvite(true)}>
               <Send size={15} /> Invite User
             </button>
@@ -1363,6 +1369,7 @@ export function UsersAdminPage() {
     <div>
       {toast}
       {header}
+      {showStops && <EmailStopDialog notify={notify} onClose={() => setShowStops(false)} onChanged={setPausedIds} />}
       {error && <div className="mb-3"><ErrorBox error={error} onRetry={load} /></div>}
       <DataTable
         columns={columns}
