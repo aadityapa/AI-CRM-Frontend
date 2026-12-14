@@ -23,7 +23,7 @@ import { AccountMenu } from "./AccountMenu";
 import { CommandPalette, type CommandItem } from "./CommandPalette";
 import { AskAiPanel } from "../ask-ai/AskAiPanel";
 import { ThemePicker } from "../../theme/ThemePicker";
-import { CRM_NAV } from "../../crm/nav";
+import { CRM_NAV, EMPLOYEE_NAV } from "../../crm/nav";
 import { crmNavigate } from "../../crm/routerHooks";
 import { crmTabKey, isSuperAdmin, tabVisible } from "../../lib/rbac";
 import { useTheme } from "../../theme/ThemeProvider";
@@ -63,6 +63,7 @@ export function PlatformTopBar({
   tabAccess,
   rbacActive,
   navMotion,
+  employee = false,
 }: {
   navItems: PlatformNavItem[];
   view: string;
@@ -74,6 +75,9 @@ export function PlatformTopBar({
   tabAccess: string[] | null;
   rbacActive: boolean;
   navMotion: NavMotion;
+  /** The employee frame (11 Dec 2026): a wide search box, the bell in the bar,
+   *  and the employee pages in the palette. */
+  employee?: boolean;
 }) {
   const reduceMotion = useReducedMotion();
   const scrolled = useScrolled();
@@ -156,6 +160,11 @@ export function PlatformTopBar({
         });
       }
     }
+    if (employee) {
+      for (const n of EMPLOYEE_NAV) {
+        out.push({ id: `emp:${n.path || "home"}`, label: n.label, group: "My pages", icon: n.icon as LucideIcon, run: () => crmNavigate(n.path) });
+      }
+    }
     if (canSchedule) {
       out.push({
         id: "iv:hrSetup",
@@ -180,7 +189,7 @@ export function PlatformTopBar({
       run: () => toggleTheme(),
     });
     return out;
-  }, [navItems, canCrm, roles, tabAccess, rbacActive, canSchedule, onNavigate, onSchedule, isDark, toggleTheme]);
+  }, [navItems, canCrm, roles, tabAccess, rbacActive, canSchedule, onNavigate, onSchedule, isDark, toggleTheme, employee]);
 
   const renderTab = (item: PlatformNavItem) => {
     const Icon = item.icon;
@@ -250,7 +259,21 @@ export function PlatformTopBar({
             </div>
           )}
 
-          {navItems.length === 0 && <div className="min-w-0 flex-1" aria-hidden />}
+          {navItems.length === 0 && !employee && <div className="min-w-0 flex-1" aria-hidden />}
+          {navItems.length === 0 && employee && (
+            <div className="min-w-0 flex-1 pl-2 sm:pl-6 lg:pl-12">
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                className={`hidden h-10 w-full max-w-xl items-center gap-2.5 rounded-control border border-subtle bg-surface-1 px-3.5 text-left text-sm text-[var(--kx-text-muted)] transition-colors duration-base hover:bg-surface-2 sm:flex ${focusRing}`}
+                aria-label="Search positions, courses, reports (Control K)"
+              >
+                <Search className="h-4 w-4 shrink-0" aria-hidden />
+                <span className="min-w-0 flex-1 truncate">Search positions, courses, reports…</span>
+                <kbd className="hidden rounded border border-subtle px-1.5 text-[11px] font-semibold lg:inline">Ctrl K</kbd>
+              </button>
+            </div>
+          )}
 
           <div className="z-10 ml-2 flex shrink-0 items-center gap-1.5 sm:ml-3 sm:gap-2">
             {navItems.length > 0 && (
@@ -269,7 +292,7 @@ export function PlatformTopBar({
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
-              className={`btn-depth inline-flex h-10 w-10 items-center justify-center rounded-control text-[var(--kx-text-muted)] hover:bg-surface-1 hover:text-primary ${focusRing}`}
+              className={`btn-depth h-10 w-10 items-center justify-center rounded-control text-[var(--kx-text-muted)] hover:bg-surface-1 hover:text-primary ${employee ? "inline-flex sm:hidden" : "inline-flex"} ${focusRing}`}
               aria-label="Search sections (Control K)"
               title="Search (⌘K / Ctrl+K)"
             >
@@ -333,7 +356,21 @@ export function PlatformTopBar({
               </span>
             </button>
 
+            {employee && (
+              <button type="button" onClick={toggleTheme} role="switch" aria-checked={isDark}
+                aria-label={isDark ? "Switch to day mode" : "Switch to night mode"} title={isDark ? "Day mode" : "Night mode"}
+                className={`relative hidden h-10 w-[4.5rem] items-center justify-between rounded-full border border-subtle bg-surface-1 px-2.5 sm:inline-flex ${focusRing}`}>
+                <Sun className={`relative z-10 h-4 w-4 ${isDark ? "text-[var(--kx-text-muted)]" : "text-[#fff]"}`} aria-hidden />
+                <Moon className={`relative z-10 h-4 w-4 ${isDark ? "text-[#fff]" : "text-[var(--kx-text-muted)]"}`} aria-hidden />
+                <span aria-hidden className={`absolute top-1 h-8 w-8 rounded-full shadow-md transition-all duration-300 ${
+                  isDark ? "left-[2.15rem] bg-gradient-to-br from-indigo-500 to-blue-600" : "left-1 bg-gradient-to-br from-amber-400 to-orange-500"}`} />
+              </button>
+            )}
+
             <ThemePicker />
+
+            {/* The CRM fills this with the notifications bell for an employee login. */}
+            {employee && <span id="kx-topbar-bell-slot" className="inline-flex" />}
 
             <AccountMenu canCrm={canCrm} roles={roles} />
           </div>

@@ -654,12 +654,92 @@ export function NotificationsBell() {
 /** Role-filtered nav links, shared by the desktop sidebar and the mobile drawer.
  * `variant="drawer"` uses ≥44px touch targets and its own layoutId.
  * `collapsed` (desktop rail only): icon-only + flyout label on hover/focus. */
+/** A small chip beside a sidebar entry (employee sidebar, 11 Dec 2026). */
+export type NavBadge = { text: string; tone: "red" | "green" | "amber" };
+const NAV_BADGE_CLS: Record<NavBadge["tone"], string> = {
+  red: "bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-200",
+  green: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200",
+  amber: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200",
+};
+
+/**
+ * The employee sidebar's chips (11 Dec 2026): "Log today" on My work until today is
+ * logged, the number of AI reports, "N fit" on Open positions, and the interviews
+ * waiting for feedback. Re-read when data changes and every 5 minutes while visible.
+ */
+function useEmployeeBadges(enabled: boolean, takesInterviews: boolean): Record<string, NavBadge> {
+  const [badges, setBadges] = useState<Record<string, NavBadge>>({});
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let alive = true;
+    const read = async () => {
+      const next: Record<string, NavBadge> = {};
+      try {
+        const h = await crmGet<{ logged_today: boolean; roles_good_fit: number; interviews_done: number }>("/api/my-workspace/home");
+        if (h.data) {
+          if (!h.data.logged_today) next["my-work"] = { text: "Log today", tone: "red" };
+          if (h.data.interviews_done) next["my-reports"] = { text: String(h.data.interviews_done), tone: "green" };
+          if (h.data.roles_good_fit) next["opportunities"] = { text: `${h.data.roles_good_fit} fit`, tone: "green" };
+        }
+      } catch { /* no chip */ }
+      try {
+        // The manager's leave queue (11 Dec 2026): requests from their people still open.
+        const t = await crmGet<unknown[]>("/api/leave/team?status=pending");
+        const c = ((t.meta || {}) as { counts?: { pending?: number } }).counts?.pending || 0;
+        if (c) next["my-leave"] = { text: String(c), tone: "amber" };
+      } catch { /* no chip */ }
+      try {
+        // A mentor sees "My mentees" (the entry is hidden for everyone else).
+        const m = await crmGet<{ this_week_done: boolean }[]>("/api/my-workspace/mentees");
+        const rows = m.data || [];
+        if (rows.length) {
+          const due = rows.filter((r) => !r.this_week_done).length;
+          next["my-mentees"] = due ? { text: `${due} due`, tone: "red" } : { text: "✓", tone: "green" };
+        }
+      } catch { /* no chip */ }
+      if (takesInterviews) {
+        try {
+          const r = await crmGet<unknown[]>("/api/my-interviews?scope=pending");
+          const c = ((r.meta || {}) as { counts?: { pending?: number } }).counts?.pending ?? (r.data || []).length;
+          if (c) next["my-interviews"] = { text: String(c), tone: "red" };
+        } catch { /* no chip */ }
+      }
+      if (alive) setBadges(next);
+    };
+    void read();
+    const onChange = () => { void read(); };
+    window.addEventListener("crm:desk-changed", onChange);
+    const t = window.setInterval(() => { if (document.visibilityState === "visible") void read(); }, 300_000);
+    return () => { alive = false; window.removeEventListener("crm:desk-changed", onChange); window.clearInterval(t); };
+  }, [enabled, takesInterviews]);
+  return badges;
+}
+
+/** "Tech Lead · Emp 300" under the employee's name in the sidebar card (11 Dec 2026). */
+function useEmployeeCardLine(enabled: boolean): string {
+  const [line, setLine] = useState("");
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let alive = true;
+    crmGet<{ designation: string | null; employee_code: string | null } | null>("/api/my-workspace")
+      .then((r) => {
+        if (!alive || !r.data) return;
+        setLine([r.data.designation, r.data.employee_code ? `Emp ${r.data.employee_code}` : null].filter(Boolean).join(" · "));
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [enabled]);
+  return line;
+}
+
 function CrmNavLinks({
   items,
   path,
   variant,
   reduce,
   collapsed = false,
+  badges,
+  light = false,
 }: {
   items: NavItem[];
   path: string;
@@ -667,21 +747,33 @@ function CrmNavLinks({
   variant: "sidebar" | "drawer";
   reduce: boolean;
   collapsed?: boolean;
+  badges?: Record<string, NavBadge>;
+  /** The employee frame (11 Dec 2026): a light sidebar with a soft blue pill. */
+  light?: boolean;
 }) {
   const drawer = variant === "drawer";
   const rail = !drawer && collapsed;
   return (
     <>
-      {items.map((n) => (
-        <CrmNavLinkItem
-          key={n.path || "home"}
-          item={n}
-          active={crmNavItemActive(path, n.path)}
-          drawer={drawer}
-          rail={rail}
-          reduce={reduce}
-        />
-      ))}
+      {items.map((n, i) => {
+        const heading = !rail && n.group && n.group !== items[i - 1]?.group ? n.group : null;
+        return (
+          <React.Fragment key={n.path || "home"}>
+            {heading && (
+              <div className={`px-3 pb-1 text-[11px] font-bold uppercase tracking-[0.14em] text-muted ${i === 0 ? "pt-1" : "pt-4"}`}>{heading}</div>
+            )}
+            <CrmNavLinkItem
+              item={n}
+              active={crmNavItemActive(path, n.path)}
+              drawer={drawer}
+              rail={rail}
+              reduce={reduce}
+              badge={badges?.[n.path]}
+              light={light}
+            />
+          </React.Fragment>
+        );
+      })}
     </>
   );
 }
@@ -692,12 +784,16 @@ function CrmNavLinkItem({
   drawer,
   rail,
   reduce,
+  badge,
+  light = false,
 }: {
   item: NavItem;
   active: boolean;
   drawer: boolean;
   rail: boolean;
   reduce: boolean;
+  badge?: NavBadge;
+  light?: boolean;
 }) {
   const Icon = item.icon;
   const label = item.label;
@@ -723,22 +819,31 @@ function CrmNavLinkItem({
           drawer ? "min-h-[44px] py-2.5" : rail ? "" : "py-2"
         } ${
           active
-            ? "text-white"
+            ? light ? "text-indigo-700 dark:text-[#fff]" : "text-white"
             : `text-secondary hover:bg-surface-2 ${drawer || rail ? "" : "hover:translate-x-0.5"}`
-        }`}
+        } ${light && !rail ? "text-[15px]" : ""}`}
       >
         {active && (
           /* Active pill: v3 indigo→violet gradient + soft bloom, animated
              layoutId slide. White text is AA on both stops (6.29 / 5.71). */
           <motion.span
             layoutId={drawer ? "crm-nav-active-drawer" : "crm-nav-active"}
-            className="nav-pill-gradient absolute inset-0 rounded-control"
+            className={light ? "emp-nav-pill absolute inset-0 rounded-xl" : "nav-pill-gradient absolute inset-0 rounded-control"}
             transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 34 }}
             aria-hidden
           />
         )}
-        <Icon size={16} className="relative z-10 transition-transform duration-base ease-smooth group-hover:scale-110" />
+        {light && !rail ? (
+          <span className={`relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all duration-base ${
+            active ? "bg-gradient-to-br from-indigo-500 to-purple-600 text-[#fff] shadow-[0_6px_14px_-6px_rgba(99,102,241,.9)]" : "text-muted group-hover:text-primary"}`}>
+            <Icon size={16} className="transition-transform duration-base ease-smooth group-hover:scale-110" />
+          </span>
+        ) : <Icon size={16} className="relative z-10 transition-transform duration-base ease-smooth group-hover:scale-110" />}
         {!rail && <span className="relative z-10">{label}</span>}
+        {!rail && badge && (
+          <span className={`relative z-10 ml-auto rounded-full px-2 py-0.5 text-[10px] font-bold ${NAV_BADGE_CLS[badge.tone]}`}>{badge.text}</span>
+        )}
+        {rail && badge && <span aria-hidden className="absolute right-1 top-1 z-10 h-2 w-2 rounded-full bg-rose-500" />}
       </CrmLink>
       {rail && <RailFlyout label={label} anchor={flyout} />}
     </>
@@ -941,6 +1046,17 @@ export default function CrmApp() {
     return () => window.removeEventListener("keydown", onKey);
   }, [drawerOpen]);
 
+  // Employee sidebar chips — called before any early return (hooks rule).
+  const badgeEmployee = !!me && isEmployeeOnlyLogin(me);
+  const navBadges = useEmployeeBadges(badgeEmployee, badgeEmployee && crmTabVisibleFromMe(me!, "my-interviews", false, false));
+  const employeeCardLine = useEmployeeCardLine(badgeEmployee);
+  // The employee frame (11 Dec 2026): the bell moves into the platform's top bar
+  // (App renders an empty slot there); the CRM header bar is hidden on desktop.
+  const [bellSlot, setBellSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!badgeEmployee) { setBellSlot(null); return; }
+    setBellSlot(document.getElementById("kx-topbar-bell-slot"));
+  }, [badgeEmployee]);
   if (error) {
     return (
       <div className="p-6">
@@ -985,7 +1101,8 @@ export default function CrmApp() {
   const takesInterviews = employeeOnly && crmTabVisibleFromMe(me, "my-interviews", false, false);
   const visible = employeeOnly
     ? EMPLOYEE_NAV.filter((n) => (takesInterviews || !EMPLOYEE_INTERVIEWER_ONLY.has(n.path))
-      && (n.path !== "my-team" || !!me.manages_people))
+      && (n.path !== "my-team" || !!me.manages_people)
+      && (n.path !== "my-mentees" || !!navBadges["my-mentees"]))
     : NAV.filter((n) => {
     const roleOk = isSuperAdmin(me.roles) || n.roles.some((r) => me.roles.includes(r));
     const mandatory = n.path === "";
@@ -1026,6 +1143,10 @@ export default function CrmApp() {
     if (n.path === "received-amounts" || n.path === "received-tds") {
       return !isSuperAdmin(me.roles) && crmTabVisibleFromMe(me, n.path, me.roles.includes("Finance"), false);
     }
+    // Company leave (11 Dec 2026): HR's Leave Desk follows the Leave Applications grant
+    // (the server's gate); "My leave" is every staff login's own leave — never Admin / CEO.
+    if (n.path === "leave-desk") return crmTabVisibleFromMe(me, "leave-applications", roleOk, false);
+    if (n.path === "my-leave") return !isSuperAdmin(me.roles) && roleOk;
     // Expenses (4 Nov 2026): Finance + Admin / CEO by role — the server's gate.
     if (n.path === "expenses") {
       return crmTabVisibleFromMe(me, "expenses", me.roles.includes("Finance") || isSuperAdmin(me.roles), false);
@@ -1076,9 +1197,11 @@ export default function CrmApp() {
           animate={{ width: sidebarCollapsed ? SIDEBAR_RAIL_WIDTH_PX : SIDEBAR_WIDTH_PX }}
           transition={reduce ? { duration: 0 } : { duration: MOTION_DUR.slow, ease: MOTION_EASE_OUT }}
         >
-          <div className={`flex h-full min-h-0 w-full min-w-0 flex-col ${sidebarCollapsed ? "p-1" : "p-1.5"}`}>
-            <div className="kx-chrome-navy glass flex h-full min-h-0 flex-col overflow-hidden rounded-panel">
-              <div
+          <div className={`flex h-full min-h-0 w-full min-w-0 flex-col ${employeeOnly ? "" : sidebarCollapsed ? "p-1" : "p-1.5"}`}>
+            <div className={employeeOnly
+              ? "emp-side flex h-full min-h-0 flex-col overflow-hidden border-r border-subtle bg-surface-1"
+              : "kx-chrome-navy glass flex h-full min-h-0 flex-col overflow-hidden rounded-panel"}>
+              {!employeeOnly && <div
                 className={`flex items-center border-b border-subtle ${
                   sidebarCollapsed ? "flex-col gap-0.5 px-0.5 py-1" : "justify-between gap-1 px-2 py-1.5"
                 }`}
@@ -1104,11 +1227,11 @@ export default function CrmApp() {
                 >
                   {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
                 </button>
-              </div>
+              </div>}
               <nav
                 id="crm-desktop-sidebar"
                 className={`flex flex-1 flex-col gap-0.5 overflow-y-auto ${
-                  sidebarCollapsed ? "px-0.5 py-1" : "p-2.5"
+                  sidebarCollapsed ? "px-0.5 py-1" : employeeOnly ? "px-4 py-5" : "p-2.5"
                 }`}
               >
                 <CrmNavLinks
@@ -1118,18 +1241,27 @@ export default function CrmApp() {
                   variant="sidebar"
                   reduce={!!reduce}
                   collapsed={sidebarCollapsed}
+                  badges={navBadges}
+                  light={employeeOnly}
                 />
+                {employeeOnly && !sidebarCollapsed && (
+                  <div className="mt-6">
+                    <SidebarUserBlock subtitle={employeeCardLine || undefined} />
+                  </div>
+                )}
               </nav>
-              <div className={`border-t border-subtle ${sidebarCollapsed ? "p-1" : "p-2.5"}`}>
-                <SidebarUserBlock compact={sidebarCollapsed} rail={sidebarCollapsed} />
-              </div>
+              {(!employeeOnly || sidebarCollapsed) && (
+                <div className={`border-t border-subtle ${sidebarCollapsed ? "p-1" : "p-2.5"}`}>
+                  <SidebarUserBlock compact={sidebarCollapsed} rail={sidebarCollapsed} />
+                </div>
+              )}
             </div>
           </div>
         </motion.aside>
         <div className="min-w-0 flex-1 overflow-x-hidden md:flex md:min-h-0 md:flex-col">
           {/* Glass header bar (E1 glass; nothing glossy nested inside it) with
               the v3 gradient hairline along its bottom edge. */}
-          <div className="crm-print-hide kx-chrome-navy glass fx-hairline-b flex min-w-0 items-center justify-between gap-3 border-x-0 border-t-0 px-3 py-2 sm:px-4">
+          <div className={`crm-print-hide kx-chrome-navy glass fx-hairline-b flex min-w-0 items-center justify-between gap-3 border-x-0 border-t-0 px-3 py-2 sm:px-4 ${employeeOnly && bellSlot ? "md:hidden" : ""}`}>
             <div className="flex min-w-0 items-center gap-2 text-sm font-bold text-primary">
               <button
                 type="button"
@@ -1168,7 +1300,8 @@ export default function CrmApp() {
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              <NotificationsBell />
+              {/* With the employee frame the bell lives in the platform top bar (portal below). */}
+              {!(employeeOnly && bellSlot) && <NotificationsBell />}
               <span className="md:hidden">
                 <SidebarUserBlock compact />
               </span>
@@ -1207,7 +1340,8 @@ export default function CrmApp() {
                     </button>
                   </div>
                   <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-3">
-                    <CrmNavLinks items={visible} path={path} roles={me.roles} variant="drawer" reduce={!!reduce} />
+                    <CrmNavLinks items={visible} path={path} roles={me.roles} variant="drawer" reduce={!!reduce} badges={navBadges} />
+                    {/* the drawer keeps the navy look: it slides over the page */}
                   </nav>
                   <div className="border-t border-subtle p-3">
                     <SidebarUserBlock />
@@ -1217,7 +1351,8 @@ export default function CrmApp() {
             )}
           </AnimatePresence>
 
-          <main ref={mainRef} className="min-w-0 overflow-x-hidden p-3 sm:p-4 xl:p-5 md:min-h-0 md:flex-1 md:overflow-y-auto">
+          {employeeOnly && bellSlot && createPortal(<span className="kx-chrome-navy inline-flex"><NotificationsBell /></span>, bellSlot)}
+          <main ref={mainRef} className={`min-w-0 overflow-x-hidden md:min-h-0 md:flex-1 md:overflow-y-auto ${employeeOnly ? "emp-area p-3 sm:p-5 xl:px-8 xl:py-7" : "p-3 sm:p-4 xl:p-5"}`}>
             <PageErrorBoundary resetKey={path}>
             <Suspense fallback={<Spinner />}>
               <motion.div

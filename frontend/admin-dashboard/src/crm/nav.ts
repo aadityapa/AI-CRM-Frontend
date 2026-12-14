@@ -3,6 +3,10 @@ import type { ComponentType } from "react";
 import {
   Armchair,
   BadgeCheck,
+  GraduationCap,
+  Home as HomeIcon,
+  Target as TargetIcon,
+  UserRound,
   HeartHandshake,
   NotebookPen,
   Percent,
@@ -11,6 +15,7 @@ import {
   Building2,
   CalendarClock,
   CalendarOff,
+  Palmtree,
   ClipboardCheck,
   Clock,
   FileSpreadsheet,
@@ -35,6 +40,8 @@ export type CrmNavItem = {
   label: string;
   icon: ComponentType<{ size?: number | string; className?: string }>;
   roles: string[];
+  /** Sidebar heading the entry sits under (employee sidebar, 11 Dec 2026). */
+  group?: string;
 };
 
 /** Sidebar entries — exported for light nav-merge tests and ⌘K palette. */
@@ -47,15 +54,23 @@ export type CrmNavItem = {
  * an Interviewer (their tab grant). PURE.
  */
 export const EMPLOYEE_NAV: CrmNavItem[] = [
-  { path: "", label: "Dashboard", icon: LayoutDashboard, roles: [] },
-  { path: "opportunities", label: "Open positions", icon: Briefcase, roles: [] },
-  { path: "my-workspace", label: "My Workspace", icon: NotebookPen, roles: [] },
+  // 11 Dec 2026 redesign — grouped by what the person wants: My day · My growth ·
+  // My career · Interviewer. My Workspace stays a route (old links) but is not listed.
+  { path: "", label: "Home", icon: HomeIcon, roles: [], group: "My day" },
+  { path: "my-work", label: "My work", icon: NotebookPen, roles: [], group: "My day" },
+  { path: "my-leave", label: "Leave", icon: Palmtree, roles: [], group: "My day" },
+  { path: "my-reports", label: "Reports & tests", icon: TargetIcon, roles: [], group: "My growth" },
+  { path: "my-learning", label: "Learning", icon: GraduationCap, roles: [], group: "My growth" },
+  { path: "my-profile", label: "My profile", icon: UserRound, roles: [], group: "My career" },
+  { path: "opportunities", label: "Open positions", icon: Briefcase, roles: [], group: "My career" },
+  { path: "refer-a-friend", label: "Refer a friend", icon: HeartHandshake, roles: [], group: "My career" },
   // Only when the login's Employees record is somebody's reporting manager
   // (`/api/me.manages_people`, 27 Nov 2026) — CrmApp filters it.
-  { path: "my-team", label: "My team", icon: UsersRound, roles: [] },
-  { path: "refer-a-friend", label: "Refer a friend", icon: HeartHandshake, roles: [] },
-  { path: "my-interviews", label: "My Interviews", icon: ClipboardCheck, roles: [] },
-  { path: "calendar", label: "Interview Calendar", icon: CalendarClock, roles: [] },
+  { path: "my-team", label: "My team", icon: UsersRound, roles: [], group: "My team" },
+  // Only for a mentor (someone's buddy) — CrmApp filters it (11 Dec 2026).
+  { path: "my-mentees", label: "My mentees", icon: HeartHandshake, roles: [], group: "My team" },
+  { path: "my-interviews", label: "Interviews I take", icon: ClipboardCheck, roles: [], group: "Interviewer" },
+  { path: "calendar", label: "Interview Calendar", icon: CalendarClock, roles: [], group: "Interviewer" },
 ];
 export const EMPLOYEE_INTERVIEWER_ONLY = new Set(["my-interviews", "calendar"]);
 
@@ -115,6 +130,10 @@ export const CRM_NAV: CrmNavItem[] = [
   // links. TA is on Timesheets' roles ONLY for the My Leave tab: inside the
   // page, non-timesheet roles see just that tab.
   { path: "holidays", label: "Holidays", icon: CalendarOff, roles: ["Admin", "HR"] },
+  // Company leave (11 Dec 2026): HR's desk — requests, who is away, leave policies by
+  // role, balances. Staff reach their own leave and their team's requests on "My leave".
+  { path: "leave-desk", label: "Leave Desk", icon: Palmtree, roles: ["Admin", "HR"] },
+  { path: "my-leave", label: "My leave", icon: Palmtree, roles: ["Sales", "Sales_Head", "RMG", "TA", "HR", "Finance"] },
   { path: "pos", label: "Purchase Orders", icon: Receipt, roles: ["Admin", "Finance"] },
   // Every e-invoice (IRN recorded) for Finance and every Sales rung (21 Oct 2026).
   { path: "e-invoices", label: "E-invoices", icon: BadgeCheck, roles: ["Admin", "Finance", "Sales", "Sales_Head"] },

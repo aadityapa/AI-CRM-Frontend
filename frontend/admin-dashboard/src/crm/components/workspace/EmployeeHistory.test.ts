@@ -36,6 +36,8 @@ describe("my history entries", () => {
   it("prints the span", () => {
     expect(spanText("2022-01-01", "2023-06-30", false)).toBe("Jan 2022 – Jun 2023 · 1 yr 6 mos");
     expect(spanText("2022-01-01", null, true)).toMatch(/^Jan 2022 – Present/);
+    expect(spanText("2021-04-01", "2025-12-31", false)).toBe("Apr 2021 – Dec 2025 · 4 yrs 9 mos");
+    expect(spanText("2026-01-01", "2026-12-11", false)).toBe("Jan 2026 – Dec 2026 · 11 mos");
     expect(spanText(null, null, false)).toBe("");
   });
 });

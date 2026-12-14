@@ -540,7 +540,7 @@ export function MyLearning({ toast }: { toast?: Toast }) {
   return (
     <div className="space-y-4">
       {active.map((a) => (
-        <section key={a.id} className="overflow-hidden rounded-card border border-subtle bg-surface-1 shadow-raised">
+        <section key={a.id} id={`learn-course-${a.id}`} className="scroll-mt-24 overflow-hidden rounded-2xl border border-subtle bg-surface-1 shadow-raised">
           <header className="flex flex-wrap items-center gap-3 bg-gradient-to-r from-indigo-600 to-sky-600 px-4 py-3 text-white">
             <BookOpen size={20} />
             <div className="min-w-0 flex-1">

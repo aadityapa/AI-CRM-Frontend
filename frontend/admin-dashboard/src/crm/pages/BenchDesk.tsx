@@ -13,11 +13,13 @@
  * same router. Who is on the bench is the server's rule (no live assignment
  * today) — the same as Employees and the CEO People tab.
  */
+import { PersonMentorPanel } from "../components/workspace/ReadinessMentor";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, Armchair, Bot, Briefcase, CalendarClock, ClipboardCheck, ClipboardList, Coffee, FileText, FolderInput, GraduationCap,
   History, KeyRound, Layers, ListTodo, Mail, MapPin, NotebookPen, Phone, Plus, RefreshCw, RotateCcw, Search, Sparkles,
   Share2, UserMinus, UserRound, UsersRound,
+  HeartHandshake,
 } from "lucide-react";
 import { crmDelete, crmGet, crmPost, crmPut, qs } from "../api";
 import { CrmLink, crmNavigate, useCrmParams } from "../router";
@@ -370,7 +372,7 @@ function PersonCard({ r, canEdit, selected, onSelect, onMove }: {
 
 /* ================================================================== one person */
 
-type Sec = "overview" | "history" | "tasks" | "activity" | "resume" | "training" | "tests";
+type Sec = "overview" | "history" | "tasks" | "activity" | "resume" | "training" | "tests" | "readiness";
 const SECTIONS: { key: Sec; label: string; icon: typeof UserRound }[] = [
   { key: "overview", label: "Overview", icon: UserRound },
   { key: "history", label: "History", icon: History },
@@ -379,6 +381,7 @@ const SECTIONS: { key: Sec; label: string; icon: typeof UserRound }[] = [
   { key: "resume", label: "Resume", icon: FileText },
   { key: "training", label: "Training courses", icon: GraduationCap },
   { key: "tests", label: "Test results", icon: ClipboardCheck },
+  { key: "readiness", label: "Readiness & mentor", icon: HeartHandshake },
 ];
 
 export function BenchPersonPage() {
@@ -585,6 +588,7 @@ export function BenchPersonPage() {
       )}
 
       {sec === "tests" && <TestResultsPanel url={`/api/training-library/results?employee_id=${p.id}`} employeeName={p.name} />}
+      {sec === "readiness" && <PersonMentorPanel employeeId={p.id} name={p.name} />}
       {sec === "training" && (
         <LearningProgressPanel listUrl={`/api/training-library/assignments?employee_id=${p.id}`} catalogueUrl="/api/training-library/catalogue"
           assignUrl="/api/training-library/assignments" assignBody={{ employee_id: p.id }} employeeName={p.name} canAssign={canEdit}

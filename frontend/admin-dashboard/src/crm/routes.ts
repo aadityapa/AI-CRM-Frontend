@@ -11,6 +11,11 @@ const BenchPersonPage = lazyRetry(() => import("./pages/BenchDesk").then((m) => 
 const TrainingPlanPage = lazyRetry(() => import("./pages/Training").then((m) => ({ default: m.TrainingPlanPage })));
 const MyWorkspacePage = lazyRetry(() => import("./pages/MyWorkspace").then((m) => ({ default: m.MyWorkspacePage })));
 // Refer a friend (27 Nov 2026): the sidebar entry opens My Workspace on that section.
+// The employee area (11 Dec 2026 redesign — My day · My growth · My career).
+const MyWorkPage = lazyRetry(() => import("./pages/EmployeeArea").then((m) => ({ default: m.MyWorkPage })));
+const MyReportsPage = lazyRetry(() => import("./pages/EmployeeArea").then((m) => ({ default: m.MyReportsPage })));
+const MyLearningPage = lazyRetry(() => import("./pages/EmployeeArea").then((m) => ({ default: m.MyLearningPage })));
+const MyProfilePage = lazyRetry(() => import("./pages/EmployeeArea").then((m) => ({ default: m.MyProfilePage })));
 const ReferFriendPage = lazyRetry(() => import("./pages/MyWorkspace").then((m) => ({ default: m.ReferFriendPage })));
 const MyTeamPage = lazyRetry(() => import("./pages/MyTeam").then((m) => ({ default: m.MyTeamPage })));
 const MyTeamPersonPage = lazyRetry(() => import("./pages/MyTeam").then((m) => ({ default: m.MyTeamPersonPage })));
@@ -32,7 +37,11 @@ const ProjectsListPage = lazyRetry(() => import("./pages/Projects").then((m) => 
 const ProjectDetailPage = lazyRetry(() => import("./pages/Projects").then((m) => ({ default: m.ProjectDetailPage })));
 const ProjectEmployeesPage = lazyRetry(() => import("./pages/ProjectEmployees").then((m) => ({ default: m.ProjectEmployeesPage })));
 const ProjectEmployeeDetailPage = lazyRetry(() => import("./pages/ProjectEmployeeDetail").then((m) => ({ default: m.ProjectEmployeeDetailPage })));
-const MyLeavePage = lazyRetry(() => import("./pages/MyLeave").then((m) => ({ default: m.MyLeavePage })));
+// 11 Dec 2026: `my-leave` is the company leave page (balances · apply · the manager's
+// team requests); the old pages/MyLeave stays embedded in the Timesheets hub.
+const MyLeavePage = lazyRetry(() => import("./pages/leave/MyLeaveDesk").then((m) => ({ default: m.MyLeaveDeskPage })));
+const LeaveDeskPage = lazyRetry(() => import("./pages/leave/LeaveDeskHr").then((m) => ({ default: m.LeaveDeskPage })));
+const MyMenteesPage = lazyRetry(() => import("./components/workspace/ReadinessMentor").then((m) => ({ default: m.MyMenteesPage })));
 const BranchPolicyPage = lazyRetry(() => import("./pages/BranchPolicy").then((m) => ({ default: m.BranchPolicyPage })));
 const LeaveApplicationsPage = lazyRetry(() => import("./pages/LeaveApplications").then((m) => ({ default: m.LeaveApplicationsPage })));
 const HolidaysPage = lazyRetry(() => import("./pages/Holidays").then((m) => ({ default: m.HolidaysPage })));
@@ -104,6 +113,10 @@ export const CRM_ROUTES: CrmRoute[] = [
   { pattern: "training/:id", element: TrainingPlanPage },
   { pattern: "my-workspace", element: MyWorkspacePage },
   { pattern: "refer-a-friend", element: ReferFriendPage },
+  { pattern: "my-work", element: MyWorkPage },
+  { pattern: "my-reports", element: MyReportsPage },
+  { pattern: "my-learning", element: MyLearningPage },
+  { pattern: "my-profile", element: MyProfilePage },
   { pattern: "my-team", element: MyTeamPage },
   { pattern: "my-team/:id", element: MyTeamPersonPage },
   // A CRM file in its own tab (10 Oct 2026) — `?file=/api/crm-files/…&name=`.
@@ -119,6 +132,8 @@ export const CRM_ROUTES: CrmRoute[] = [
   { pattern: "project-employees", element: ProjectEmployeesPage },
   { pattern: "project-employees/:id", element: ProjectEmployeeDetailPage },
   { pattern: "my-leave", element: MyLeavePage },
+  { pattern: "leave-desk", element: LeaveDeskPage },
+  { pattern: "my-mentees", element: MyMenteesPage },
   { pattern: "branch-policy/:id", element: BranchPolicyPage },
   { pattern: "leave-applications", element: LeaveApplicationsPage },
   { pattern: "holidays", element: HolidaysPage },

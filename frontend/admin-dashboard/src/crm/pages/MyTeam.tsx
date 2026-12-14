@@ -13,10 +13,12 @@
  *  - `MyTeamPersonPage` — one report: overview · tasks (assign / change / delete)
  *                         · daily activity · history · resume (read).
  */
+import { PersonMentorPanel } from "../components/workspace/ReadinessMentor";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, Briefcase, CalendarCheck2, CheckCircle2, ClipboardCheck, ClipboardList, FileText, GraduationCap, History,
   NotebookPen, Plus, RefreshCw, Search, UserCheck, Users, UsersRound,
+  HeartHandshake,
 } from "lucide-react";
 import { crmDelete, crmGet, crmPost, crmPut } from "../api";
 import { CrmLink, crmNavigate, useCrmParams } from "../router";
@@ -33,6 +35,7 @@ import { fmtDateShort } from "../../lib/datetime";
 import { LearningProgressPanel } from "../components/training/LearningParts";
 import { TestResultsPanel } from "../components/training/TestResults";
 import { LearnersOverview } from "../components/training/LearnersOverview";
+import { TeamAttention } from "./employee/extras";
 
 type Toast = (m: string, k?: "ok" | "err") => void;
 export type TeamRow = BenchRow & { level: number; reports_to: string | null; reports_to_id: number | null; training?: unknown };
@@ -119,6 +122,7 @@ export function MyTeamPage() {
       )}
 
       {view === "people" && (<>
+      <TeamAttention rows={data.rows} onFlag={(f) => setFlag(f)} />
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat icon={Users} label="Team" value={c.team} sub={`${c.direct} report directly`} tone="from-indigo-500 to-violet-600" />
         <Stat icon={CalendarCheck2} label="Logged today" value={`${c.team - c.not_logged_today} / ${c.team}`} sub={c.not_logged_today ? `${c.not_logged_today} not yet` : "everyone"} tone={c.not_logged_today ? "from-amber-500 to-orange-600" : "from-emerald-500 to-teal-600"} onClick={() => setFlag("not_logged_today")} />
@@ -205,12 +209,13 @@ function TeamCard({ r, today }: { r: TeamRow; today: string }) {
 
 /* ------------------------------------------------------------------ one person */
 
-type Sec = "overview" | "tasks" | "activity" | "history" | "resume" | "training" | "tests";
+type Sec = "overview" | "tasks" | "activity" | "history" | "resume" | "training" | "tests" | "readiness";
 const SECTIONS: { key: Sec; label: string; icon: typeof Users }[] = [
   { key: "overview", label: "Overview", icon: UserCheck }, { key: "tasks", label: "Tasks", icon: ClipboardList },
   { key: "activity", label: "Daily activity", icon: NotebookPen }, { key: "history", label: "History", icon: History },
   { key: "resume", label: "Resume", icon: FileText }, { key: "training", label: "Training", icon: GraduationCap },
   { key: "tests", label: "Test results", icon: ClipboardCheck },
+  { key: "readiness", label: "Readiness & mentor", icon: HeartHandshake },
 ];
 
 export function MyTeamPersonPage() {
@@ -340,6 +345,7 @@ export function MyTeamPersonPage() {
       )}
 
       {sec === "tests" && <TestResultsPanel url={`/api/my-workspace/learning/team/${p.id}/results`} employeeName={p.name} />}
+      {sec === "readiness" && <PersonMentorPanel employeeId={p.id} name={p.name} />}
       {sec === "training" && (
         <LearningProgressPanel listUrl={`/api/my-workspace/learning/team/${p.id}`} catalogueUrl="/api/my-workspace/learning/catalogue"
           assignUrl={`/api/my-workspace/learning/team/${p.id}`} employeeName={p.name} canAssign

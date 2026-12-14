@@ -14,8 +14,11 @@ import { Avatar } from "./Avatar";
 export function SidebarUserBlock({
   compact = false,
   rail = false,
+  subtitle,
 }: {
   compact?: boolean;
+  /** Shown instead of the email (the employee card: "Tech Lead · Emp 300"). */
+  subtitle?: string;
   /** Desktop icon-rail: avatar only + flyout label to the right. */
   rail?: boolean;
 }) {
@@ -98,7 +101,7 @@ export function SidebarUserBlock({
         {!compact && !rail && (
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-bold text-slate-800 dark:text-slate-100">{me.full_name || me.username}</span>
-            <span className="block truncate text-xs text-slate-500 dark:text-slate-400">{me.email}</span>
+            <span className="block truncate text-xs text-slate-500 dark:text-slate-400" title={me.email}>{subtitle || me.email}</span>
           </span>
         )}
       </button>

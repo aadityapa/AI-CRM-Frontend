@@ -33,8 +33,11 @@ import {
   type Activity, type Person, type Task,
 } from "../components/bench/BenchParts";
 import { usePageTab } from "../lib/pageState";
+import { isEmployeeOnlyLogin, useMeMaybe } from "../CrmApp";
+import { crmUrl } from "../router";
 import { useSubTabs } from "../useAccess";
 import { fmtDateShort } from "../../lib/datetime";
+import { ReferSteps } from "./employee/extras";
 
 type Sec = "home" | "opportunities" | "applications" | "interviews" | "training" | "tests" | "today" | "tasks" | "resume" | "profile" | "history" | "referrals";
 const ALL_SECS: Sec[] = ["home", "opportunities", "applications", "interviews", "training", "tests", "today", "tasks", "resume", "profile", "history", "referrals"];
@@ -43,7 +46,24 @@ type Meta = { linked: boolean; message?: string; today: string; back_days: numbe
 
 const HOUR_PICKS = [2, 4, 6, 8, 9];
 
+/** Where an old `my-workspace?tab=…` link opens for an employee-only login (11 Dec 2026). PURE. */
+export const EMPLOYEE_AREA_FOR: Record<Sec, string> = {
+  home: "", today: "my-work", tasks: "my-work?tab=tasks", resume: "my-profile?tab=resume",
+  profile: "my-profile?tab=details", history: "my-profile", interviews: "my-reports", tests: "my-reports?tab=tests",
+  training: "my-learning", opportunities: "opportunities", applications: "opportunities", referrals: "refer-a-friend",
+};
+
 export function MyWorkspacePage({ initialTab }: { initialTab?: Sec } = {}) {
+  // An employee-only login has the new area (11 Dec 2026): an old link or bell
+  // notification to My Workspace opens the matching page, replacing this entry.
+  const me = useMeMaybe();
+  useEffect(() => {
+    if (!me || !isEmployeeOnlyLogin(me)) return;
+    const tab = (new URLSearchParams(window.location.search).get("tab") || initialTab || "home") as Sec;
+    const dest = EMPLOYEE_AREA_FOR[tab] ?? "";
+    window.history.replaceState(window.history.state, "", crmUrl(dest));
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, [me, initialTab]);
   // Each section is a sub-tab a role can switch off in Access Control (25 Nov 2026).
   const wsSub = useSubTabs("my-workspace");
   // "My test results" (7 Dec 2026) is newer than the sub-tab ticks roles already
@@ -149,14 +169,14 @@ export function ReferFriendPage() {
   return (
     <div className="space-y-4">
       {toastEl}
-      <ReferFriend toast={toast} />
+      <ReferFriend toast={toast} extra={<ReferSteps />} />
     </div>
   );
 }
 
 /* ------------------------------------------------------------------ today */
 
-function TodaySection({ data, meta, toast, reload }: {
+export function TodaySection({ data, meta, toast, reload }: {
   data: Data; meta: Meta; toast: (m: string, k?: "ok" | "err") => void; reload: () => Promise<void>;
 }) {
   const [day, setDay] = useState(meta.today);
@@ -257,7 +277,7 @@ function TodaySection({ data, meta, toast, reload }: {
 
 /* ------------------------------------------------------------------ tasks */
 
-function TasksSection({ tasks, toast, reload }: { tasks: Task[]; toast: (m: string, k?: "ok" | "err") => void; reload: () => Promise<void> }) {
+export function TasksSection({ tasks, toast, reload }: { tasks: Task[]; toast: (m: string, k?: "ok" | "err") => void; reload: () => Promise<void> }) {
   const [notes, setNotes] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState<number | null>(null);
   if (!tasks.length) {

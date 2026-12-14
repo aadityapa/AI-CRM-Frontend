@@ -52,7 +52,7 @@ export type Application = {
   state: AppState; label: string; stage: string;
 };
 export type InterviewRow = {
-  kind: "ai_l1" | "training"; id: number; kind_label: string; title: string;
+  kind: "ai_l1" | "training" | "platform"; id: number | string; kind_label: string; title: string;
   status: "completed" | "invited" | "not_attempted" | "cancelled"; voided: boolean; when: string | null;
   scheduled_at?: string | null; overall: number | null; technical: number | null; communication: number | null;
   skills?: string[]; has_report: boolean;
@@ -411,6 +411,55 @@ function SkillChips({ role }: { role: Role }) {
   );
 }
 
+const FIT_RING: Record<FitBand, string> = { good: "#16a34a", some: "#f59e0b", low: "#dc2626", unknown: "#94a3b8" };
+
+/** One role as a wide row (11 Dec 2026, mock-up 4): fit ring · facts · have (✓) / lack (×) · Apply. */
+function RoleRow({ role: r, focused, onRead, onApply }: { role: Role; focused: boolean; onRead: () => void; onApply: () => void }) {
+  const size = 76; const st = 7; const rad = (size - st) / 2; const c = 2 * Math.PI * rad;
+  const v = Math.max(0, Math.min(100, Number(r.fit.score) || 0));
+  const facts = [r.location, r.work_mode, r.experience, r.openings ? `${r.openings} opening${r.openings > 1 ? "s" : ""}` : ""].filter(Boolean);
+  return (
+    <article className={`flex flex-wrap items-center gap-4 rounded-card border bg-surface-1 p-4 shadow-raised transition-colors hover:border-strong sm:flex-nowrap ${focused ? "border-emerald-400 ring-2 ring-emerald-300/60" : "border-subtle"}`}>
+      <span className="relative inline-flex shrink-0 items-center justify-center" style={{ width: size, height: size }} title={FIT_LOOK[r.fit.band].label}>
+        <svg width={size} height={size} className="-rotate-90" aria-hidden>
+          <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke="rgba(148,163,184,.25)" strokeWidth={st} />
+          <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke={FIT_RING[r.fit.band]} strokeWidth={st} strokeLinecap="round"
+            strokeDasharray={c} strokeDashoffset={c * (1 - v / 100)} />
+        </svg>
+        <span className="absolute text-base font-extrabold text-primary">{r.fit.score != null ? `${r.fit.score}%` : "—"}</span>
+      </span>
+      <div className="min-w-0 flex-1">
+        <h3 className="text-base font-bold leading-snug text-primary">{r.title}</h3>
+        {facts.length > 0 && <div className="mt-0.5 text-sm text-muted">{facts.join(" · ")}</div>}
+        {r.skills.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {r.skills.map((s) => {
+              const have = r.fit.matched.includes(s.name);
+              return (
+                <span key={s.name} title={have ? "You have this skill" : "Not on your record yet — worth learning"}
+                  className={`${chip} ${have ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300" : "bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300"}`}>
+                  {have ? "✓" : "×"} {s.name}{s.must ? " ★" : ""}
+                </span>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      <div className="flex shrink-0 flex-col items-end gap-1.5">
+        {r.applied
+          ? <span className={`${chip} bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200`}><CheckCircle2 size={12} /> Applied · {r.applied.label}</span>
+          : (
+            <button type="button" onClick={onApply}
+              className="inline-flex items-center gap-1.5 rounded-control bg-brand-600 px-4 py-2 text-sm font-bold text-white shadow-raised hover:bg-brand-700">
+              <Send size={14} /> Apply with my resume
+            </button>
+          )}
+        <button type="button" onClick={onRead} className="text-xs font-semibold text-muted hover:text-brand-600 hover:underline">Read the job description</button>
+      </div>
+    </article>
+  );
+}
+
 /** The whole role: the JD read properly, the skills against theirs, Apply. */
 function RoleDialog({ role, onClose, onApply }: { role: Role; onClose: () => void; onApply: () => void }) {
   const fit = FIT_LOOK[role.fit.band];
@@ -465,8 +514,13 @@ function RoleDialog({ role, onClose, onApply }: { role: Role; onClose: () => voi
   );
 }
 
-export function OpenPositions({ toast, resumePercent, goResume, focus }: {
+export function OpenPositions({ toast, resumePercent, goResume, focus, variant = "grid", hideFilters, onCounts }: {
   toast: Toast;
+  /** "list" = the 11 Dec 2026 employee page: one wide row a role, fit ring, have / lack chips. */
+  variant?: "grid" | "list";
+  /** The page draws its own filter bar (list variant) — this one hides. */
+  hideFilters?: { q: string; f: RoleFilter; city: string };
+  onCounts?: (c: { open: number; good_fit: number; applied: number; cities: { city: string; n: number }[] }) => void;
   /** Omitted on the Opportunities page — the list's own figure is used. */
   resumePercent?: number;
   goResume: () => void;
@@ -480,8 +534,12 @@ export function OpenPositions({ toast, resumePercent, goResume, focus }: {
   const [viewing, setViewing] = useState<Role | null>(null);
   const [applying, setApplying] = useState<Role | null>(null);
   const [focusDone, setFocusDone] = useState(false);
-  const shown = useMemo(() => filterRoles(data?.roles || [], q, f, city), [data, q, f, city]);
+  const fq = hideFilters ? hideFilters.q : q;
+  const ff = hideFilters ? hideFilters.f : f;
+  const fcity = hideFilters ? hideFilters.city : city;
+  const shown = useMemo(() => filterRoles(data?.roles || [], fq, ff, fcity), [data, fq, ff, fcity]);
   const cities = useMemo(() => roleCities(data?.roles || []), [data]);
+  useEffect(() => { if (data && onCounts) onCounts({ ...data.counts, cities }); }, [data, cities, onCounts]);
   const ready = Number(meta.resume_ready_pct ?? 70);
   const resumePct = resumePercent ?? Number(meta.resume_percent ?? 0);
   const focusRole = useMemo(() => findFocusRole(data?.roles || [], focus), [data, focus]);
@@ -514,7 +572,7 @@ export function OpenPositions({ toast, resumePercent, goResume, focus }: {
           <button type="button" className="font-semibold underline" onClick={goResume}>Finish it first</button>
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2 rounded-card border border-subtle bg-surface-1 p-3 shadow-raised">
+      {!hideFilters && <div className="flex flex-wrap items-center gap-2 rounded-card border border-subtle bg-surface-1 p-3 shadow-raised">
         <label className="relative min-w-[220px] flex-1">
           <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search role, skill, location or JD…" aria-label="Search positions"
@@ -538,9 +596,14 @@ export function OpenPositions({ toast, resumePercent, goResume, focus }: {
             </button>
           ))}
         </div>
-      </div>
+      </div>}
       {shown.length === 0 && <p className="rounded-card border border-dashed border-subtle p-6 text-center text-sm text-muted">No open position matches.</p>}
-      <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
+      {variant === "list" && (
+        <div className="space-y-3">
+          {shown.map((r) => <RoleRow key={r.id} role={r} focused={focusRole?.id === r.id} onRead={() => setViewing(r)} onApply={() => setApplying(r)} />)}
+        </div>
+      )}
+      {variant === "grid" && <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
         {shown.map((r) => {
           const preview = jdIsPlaceholder(r.jd, r.title) ? "" : jdPreview(r.jd);
           return (
@@ -581,7 +644,7 @@ export function OpenPositions({ toast, resumePercent, goResume, focus }: {
             </article>
           );
         })}
-      </div>
+      </div>}
       <p className="text-[11px] text-muted">The role, where it is and its job description are shown — never the customer or the commercials. Matching reads your skills: {data.your_skills.join(", ") || "none yet — add them to your resume"}.</p>
       {viewing && !applying && (
         <RoleDialog role={viewing} onClose={() => setViewing(null)} onApply={() => setApplying(viewing)} />
@@ -709,8 +772,8 @@ export function MyInterviewReports() {
   );
 }
 
-function InterviewReportModal({ row, onClose }: { row: InterviewRow; onClose: () => void }) {
-  const { data, error, load } = useLoad<Report>(`/api/my-workspace/interviews/${row.kind}/${row.id}`);
+export function InterviewReportModal({ row, onClose }: { row: InterviewRow; onClose: () => void }) {
+  const { data, error, load } = useLoad<Report>(`/api/my-workspace/interviews/${row.kind}/${encodeURIComponent(String(row.id))}`);
   const [openQ, setOpenQ] = useState<number | null>(null);
   return (
     <Modal title={`${row.kind_label} — ${row.title}`} xl onClose={onClose}>

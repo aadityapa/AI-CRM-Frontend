@@ -13,7 +13,7 @@
  *  - `ReferFriend` — refer someone to an open position (or to the Talent Pool),
  *    and see where each referral stands. Server: `/api/my-workspace/referrals`.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   Award, Briefcase, Building2, Calendar, CheckCircle2, FileUp, GraduationCap, HeartHandshake, History,
@@ -27,6 +27,7 @@ import { BenchCard as Card, chip } from "../bench/BenchParts";
 import { APP_LOOK, type AppState } from "./EmployeePortal";
 import { fmtDateShort } from "../../../lib/datetime";
 import { ReferralPolicyCard } from "./ReferralPolicy";
+import { HERO_BG, HeroOrbit } from "../../pages/employee/parts";
 
 type Toast = (m: string, k?: "ok" | "err") => void;
 
@@ -87,7 +88,12 @@ export function spanText(start: string | null, end: string | null, current: bool
   const to = current ? "Present" : end ? f(end) : "";
   const a = new Date(`${start}T00:00:00`);
   const b = current || !end ? new Date() : new Date(`${end}T00:00:00`);
-  const months = Math.max(0, (b.getFullYear() - a.getFullYear()) * 12 + (b.getMonth() - a.getMonth()) + 1);
+  // Whole months up to the day AFTER the last day (11 Dec 2026): Jan–Dec read
+  // "1 yr" before while the same span's day count said 11 months.
+  b.setDate(b.getDate() + 1);
+  let months = (b.getFullYear() - a.getFullYear()) * 12 + (b.getMonth() - a.getMonth());
+  if (b.getDate() < a.getDate()) months -= 1;
+  months = Math.max(0, months);
   const y = Math.floor(months / 12); const m = months % 12;
   const len = months >= 1 ? ` · ${[y ? `${y} yr${y > 1 ? "s" : ""}` : "", m ? `${m} mo${m > 1 ? "s" : ""}` : ""].filter(Boolean).join(" ")}` : "";
   return `${f(start)}${to ? ` – ${to}` : ""}${len}`;
@@ -350,7 +356,7 @@ export function referralProblem(name: string, email: string, requirementId: numb
 
 const POOL_LOOK = "bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-200";
 
-export function ReferFriend({ toast }: { toast: Toast }) {
+export function ReferFriend({ toast, extra }: { toast: Toast; /** shown under the hero (13 Dec 2026: the how-it-works steps) */ extra?: ReactNode }) {
   const [rows, setRows] = useState<Referral[] | null>(null);
   const [positions, setPositions] = useState<RefPosition[]>([]);
   const [counts, setCounts] = useState<{ total: number; live: number; joined: number }>({ total: 0, live: 0, joined: 0 });
@@ -391,8 +397,9 @@ export function ReferFriend({ toast }: { toast: Toast }) {
   if (!rows) return <div className="p-4 text-sm text-muted">Loading…</div>;
   return (
     <div className="space-y-4">
-      <div className="rounded-card bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-600 p-5 text-[#fff] shadow-raised">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="emp-hero relative overflow-hidden rounded-[22px] p-6 text-[#fff] shadow-[0_22px_50px_-26px_rgba(157,23,77,.7)] sm:p-7" style={{ background: HERO_BG.rose }}>
+        <HeroOrbit />
+        <div className="relative flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-[11px] font-bold uppercase tracking-wider text-white/80">Refer a friend</div>
             <h2 className="mt-0.5 text-xl font-bold">Know someone good? Bring them in.</h2>
@@ -403,12 +410,13 @@ export function ReferFriend({ toast }: { toast: Toast }) {
             <UserPlus size={15} /> Refer someone
           </button>
         </div>
-        <div className="mt-4 flex flex-wrap gap-2 text-xs">
+        <div className="relative mt-4 flex flex-wrap gap-2 text-xs">
           <span className="rounded-full bg-white/20 px-2.5 py-1 font-semibold">{counts.total} referred</span>
           <span className="rounded-full bg-white/20 px-2.5 py-1 font-semibold">{counts.live} in progress</span>
           <span className="rounded-full bg-white/20 px-2.5 py-1 font-semibold">{counts.joined} joined</span>
         </div>
       </div>
+      {extra}
       <ReferralPolicyCard toast={toast} />
       <Card title="My referrals" icon={HeartHandshake}>
         {rows.length === 0 ? (

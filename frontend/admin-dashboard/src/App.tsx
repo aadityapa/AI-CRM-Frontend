@@ -390,7 +390,10 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, rolesLoaded]);
 
-  const navItems: NavDef[] = [
+  // 11 Dec 2026: an employee-only login has no top-bar tabs — its reports live under
+  // My growth ▸ Reports & tests in the sidebar; the "candidates" view stays allowed
+  // for old links.
+  const navItems: NavDef[] = employeeOnly ? [] : [
     ...platformViews.map((v) => NAV_DEFS[v as keyof typeof NAV_DEFS]).filter(Boolean)
       .map((d) => (employeeOnly && d.target === "candidates" ? { ...d, label: "My AI reports" } : d)),
     ...(isSuperAdmin && isViewAllowed("questionBank") ? [NAV_DEFS.questionBank] : []),
@@ -473,6 +476,7 @@ export default function App() {
         tabAccess={tabAccess}
         rbacActive={rbacActive}
         navMotion={navMotion}
+        employee={employeeOnly}
       />
 
       <PageErrorBoundary resetKey={String(surfaceKey)}>

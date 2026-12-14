@@ -163,3 +163,39 @@ html.dark .shadow-sm {
   }
 }
 
+
+/* ---------------------------------------------------------------------------
+ * Employee area redesign (13 Dec 2026) — ambient background, hero dot, cards.
+ * Scoped to `.emp-area` (the employee login's <main>) so no staff page changes.
+ * ------------------------------------------------------------------------- */
+.emp-area {
+  background:
+    radial-gradient(900px 420px at 100% -10%, rgba(139, 92, 246, 0.09), transparent 60%),
+    radial-gradient(700px 380px at -10% 0%, rgba(14, 165, 233, 0.08), transparent 60%),
+    #f4f6fb;
+}
+html.dark .emp-area {
+  background:
+    radial-gradient(900px 420px at 100% -10%, rgba(139, 92, 246, 0.14), transparent 60%),
+    radial-gradient(700px 380px at -10% 0%, rgba(14, 165, 233, 0.1), transparent 60%),
+    #070b18;
+}
+html.dark .emp-area .emp-card {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.01)), var(--surface-1, #0f172a);
+}
+.emp-hero-dot { filter: drop-shadow(0 0 6px #67e8f9); animation: empHeroPulse 2.6s ease-in-out infinite; }
+@keyframes empHeroPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .emp-hero-dot { animation: none; } }
+.emp-nav-pill {
+  background: linear-gradient(90deg, rgba(99, 102, 241, 0.12), rgba(168, 85, 247, 0.06));
+  box-shadow: inset 0 0 0 1px rgba(99, 102, 241, 0.16);
+}
+.emp-nav-pill::before {
+  content: ""; position: absolute; left: -16px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 6px 6px 0;
+  background: linear-gradient(180deg, #6366f1, #a855f7);
+}
+html.dark .emp-nav-pill {
+  background: linear-gradient(90deg, rgba(129, 140, 248, 0.22), rgba(168, 85, 247, 0.08));
+  box-shadow: inset 0 0 0 1px rgba(129, 140, 248, 0.25);
+}
+html.dark .emp-side { background: #0a0f1f; }

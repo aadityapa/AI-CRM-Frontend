@@ -169,7 +169,11 @@ function Ring({ value, size = 92 }: { value: number; size?: number }) {
 
 type HistoryData = { timeline: TimelineItem[]; entries: CareerEntry[] };
 
-export function MyHistory({ toast, person, onChanged }: { toast: Toast; person?: Person; onChanged?: () => void }) {
+export function MyHistory({ toast, person, onChanged, compact }: {
+  toast: Toast; person?: Person; onChanged?: () => void;
+  /** My profile (11 Dec 2026) draws its own header card — leave the gradient hero out, keep the add buttons. */
+  compact?: boolean;
+}) {
   const [data, setData] = useState<HistoryData | null>(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -209,7 +213,10 @@ export function MyHistory({ toast, person, onChanged }: { toast: Toast; person?:
   };
 
   const projectsCount = journey.filter((i) => i.kind === "karnex" || i.kind === "project").length;
-  const years = experienceYears(data.entries, person?.date_of_joining ?? null);
+  // Karnex time starts at the trainee date when that came first (bench_desk.karnex_start).
+  const karnexSince = person?.karnex_start || person?.trainee_joined_date || person?.date_of_joining || null;
+  const traineeFirst = !!(person?.trainee_joined_date && person?.date_of_joining && person.trainee_joined_date < person.date_of_joining);
+  const years = experienceYears(data.entries, karnexSince);
   const standing = person ? standingOf(person) : null;
   const next = strength.checks.find((c) => !c.done);
   const shown = journey.filter((i) => FILTERS.find((f) => f.key === filter)!.test(i));
@@ -219,7 +226,7 @@ export function MyHistory({ toast, person, onChanged }: { toast: Toast; person?:
   return (
     <div className="space-y-4">
       {/* hero */}
-      <section className="relative overflow-hidden rounded-card bg-gradient-to-br from-teal-600 via-indigo-600 to-violet-700 p-5 text-[#fff] shadow-raised sm:p-6">
+      {!compact && <section className="relative overflow-hidden rounded-card bg-gradient-to-br from-teal-600 via-indigo-600 to-violet-700 p-5 text-[#fff] shadow-raised sm:p-6">
         <div className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-white/10 blur-2xl" />
         <div className="pointer-events-none absolute -bottom-24 left-1/3 h-56 w-56 rounded-full bg-teal-300/20 blur-2xl" />
         <div className="relative flex flex-wrap items-center gap-6">
@@ -261,12 +268,14 @@ export function MyHistory({ toast, person, onChanged }: { toast: Toast; person?:
             </div>
           </div>
         </div>
-      </section>
+      </section>}
 
-      {/* stat strip */}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {/* stat strip (the full page; My profile shows these in its side column) */}
+      {!compact && <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard icon={TrendingUp} tone="from-indigo-500 to-violet-600" label="Experience" value={years != null ? `${years} yrs` : "—"}
-          sub={person?.date_of_joining ? `with Karnex since ${fmtDateShort(person.date_of_joining)}` : "from your first project"} />
+          sub={karnexSince
+            ? `with Karnex since ${fmtDateShort(karnexSince)}${traineeFirst ? ` (trainee) · full-time from ${fmtDateShort(person!.date_of_joining)}` : ""}`
+            : "from your first project"} />
         <StatCard icon={Briefcase} tone="from-teal-500 to-emerald-600" label="Projects" value={String(projectsCount)}
           sub={`${journey.filter((i) => i.kind === "karnex").length} Karnex · ${journey.filter((i) => i.kind === "project").length} recorded by you`} />
         <StatCard icon={Sparkles} tone="from-fuchsia-500 to-pink-600" label="Skills on record" value={String(skills.length)}
@@ -276,15 +285,17 @@ export function MyHistory({ toast, person, onChanged }: { toast: Toast; person?:
             tone={standing.kind === "bench" ? "from-amber-400 to-orange-500" : "from-emerald-500 to-teal-600"}
             label={standing.label} value={standing.value} sub={standing.sub || "—"} />
         ) : <StatCard icon={Calendar} tone="from-slate-400 to-slate-600" label="Entries" value={String(data.entries.length)} sub="on your history" />}
-      </div>
+      </div>}
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className={`grid gap-4 ${compact ? "lg:grid-cols-[minmax(0,1fr)_24rem]" : "lg:grid-cols-[minmax(0,1fr)_20rem]"}`}>
         {/* journey */}
         <section className="rounded-card border border-subtle bg-surface-1 p-4 shadow-raised sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-bold text-primary">Your journey</h3>
-              <p className="text-xs text-muted">Karnex projects come from the company; the rest you add and keep up to date.</p>
+              <h3 className="text-base font-bold text-primary">{compact ? "Career journey" : "Your journey"}</h3>
+              <p className="text-xs text-muted">{compact
+                ? "Karnex adds your time here; you add what came before and any project you were on"
+                : "Karnex projects come from the company; the rest you add and keep up to date."}</p>
             </div>
             <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Show">
               {FILTERS.filter((f) => f.key === "all" || counts[f.key]).map((f) => (
@@ -323,13 +334,51 @@ export function MyHistory({ toast, person, onChanged }: { toast: Toast; person?:
               ))}
             </div>
           )}
+          {compact && shown.length > 0 && (
+            <div className="mt-5">
+              <div className="mb-2 text-[11px] font-bold uppercase tracking-[0.14em] text-muted">Add to your story</div>
+              <div className="rounded-card border border-dashed border-subtle p-4">
+                <div className="font-bold text-primary">Your previous jobs, projects and studies</div>
+                <p className="text-sm text-muted">Companies you worked for and what you built — this is what RMG reads first.</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => add("employment")}
+                    className="inline-flex items-center gap-1.5 rounded-control bg-brand-600 px-3 py-2 text-sm font-bold text-white hover:bg-brand-700"><Plus size={14} /> Add a job</button>
+                  <button type="button" onClick={() => add("project")}
+                    className="inline-flex items-center gap-1.5 rounded-control border border-subtle bg-surface-1 px-3 py-2 text-sm font-semibold text-primary hover:bg-surface-2"><Plus size={14} /> Add a project</button>
+                  <button type="button" onClick={() => add("education")}
+                    className="inline-flex items-center gap-1.5 rounded-control border border-subtle bg-surface-1 px-3 py-2 text-sm font-semibold text-primary hover:bg-surface-2"><Plus size={14} /> Add education</button>
+                  <button type="button" onClick={() => add("certification")}
+                    className="inline-flex items-center gap-1.5 rounded-control border border-subtle bg-surface-1 px-3 py-2 text-sm font-semibold text-primary hover:bg-surface-2"><Plus size={14} /> Add a certificate</button>
+                </div>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* aside */}
         <aside className="space-y-4">
+          {compact && karnexSince && (
+            <section className="rounded-card border border-subtle bg-surface-1 p-5 shadow-raised">
+              <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">Time with Karnex</div>
+              <div className="mt-1 text-3xl font-extrabold text-primary">{monthsLength(karnexSince)}</div>
+              <div className="text-sm text-muted">
+                since {fmtDateShort(karnexSince)}{traineeFirst ? ` (trainee) · full-time from ${fmtDateShort(person!.date_of_joining)}` : ""}
+              </div>
+            </section>
+          )}
+          {compact && standing && (
+            <section className="rounded-card border border-subtle bg-surface-1 p-5 shadow-raised">
+              <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">{standing.label}</div>
+              <div className={`mt-1 text-2xl font-extrabold ${standing.kind === "bench" ? "text-amber-600 dark:text-amber-400" : "text-emerald-700 dark:text-emerald-300"}`}>{standing.value}</div>
+              {standing.sub && <div className="text-sm text-muted">{standing.sub}</div>}
+              {standing.kind === "bench" && (
+                <button type="button" onClick={() => add("project")} className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-brand-600 hover:underline"><Plus size={13} /> I was on a project in this time</button>
+              )}
+            </section>
+          )}
           <section className="rounded-card border border-subtle bg-surface-1 p-4 shadow-raised">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-primary">Complete your profile</h3>
+              <h3 className="text-sm font-bold text-primary">{compact ? "Finish your profile" : "Complete your profile"}</h3>
               <span className="text-xs font-bold text-brand-700 dark:text-brand-300">{strength.percent}%</span>
             </div>
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-2">
@@ -352,7 +401,7 @@ export function MyHistory({ toast, person, onChanged }: { toast: Toast; person?:
             </ul>
           </section>
 
-          <section className="rounded-card border border-subtle bg-surface-1 p-4 shadow-raised">
+          {!compact && <section className="rounded-card border border-subtle bg-surface-1 p-4 shadow-raised">
             <h3 className="text-sm font-bold text-primary">Skills you have used</h3>
             {skills.length === 0 ? <p className="mt-2 text-xs text-muted">Add the skills on each project — open positions are matched on them.</p> : (
               <div className="mt-2 flex flex-wrap gap-1.5">
@@ -363,7 +412,7 @@ export function MyHistory({ toast, person, onChanged }: { toast: Toast; person?:
                 ))}
               </div>
             )}
-          </section>
+          </section>}
 
           <section className="rounded-card border border-sky-200 bg-sky-50/70 p-4 text-xs text-sky-900 dark:border-sky-900 dark:bg-sky-900/20 dark:text-sky-100">
             <div className="flex items-center gap-1.5 font-bold"><Info size={14} /> How your bench time is counted</div>
@@ -384,6 +433,18 @@ export function MyHistory({ toast, person, onChanged }: { toast: Toast; person?:
       )}
     </div>
   );
+}
+
+/** "11 mos" / "2 yrs 3 mos" from a date to today. PURE. */
+export function monthsLength(since: string, today: Date = new Date()): string {
+  const a = new Date(`${since}T00:00:00`);
+  const b = new Date(today); b.setDate(b.getDate() + 1);
+  let months = (b.getFullYear() - a.getFullYear()) * 12 + (b.getMonth() - a.getMonth());
+  if (b.getDate() < a.getDate()) months -= 1;
+  months = Math.max(0, months);
+  if (months < 1) return "under a month";
+  const y = Math.floor(months / 12); const m = months % 12;
+  return [y ? `${y} yr${y > 1 ? "s" : ""}` : "", m ? `${m} mo${m > 1 ? "s" : ""}` : ""].filter(Boolean).join(" ");
 }
 
 function StatCard({ icon: Icon, tone, label, value, sub }: { icon: LucideIcon; tone: string; label: string; value: string; sub: string }) {
@@ -424,7 +485,7 @@ function JourneyCard({ it, onEdit, onRemove }: { it: JourneyItem; onEdit: (e: Ca
               {(span || it.days != null) && (
                 <span className="inline-flex items-center gap-1 text-muted"><Calendar size={11} />
                   {span || `${fmtDateShort(it.start) || "—"} → ${it.end ? fmtDateShort(it.end) : "today"}`}
-                  {bench && it.days != null ? ` · ${daysText(it.days)}` : ""}
+                  {bench && !span && it.days != null ? ` · ${daysText(it.days)}` : ""}
                 </span>
               )}
             </div>
