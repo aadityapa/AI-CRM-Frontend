@@ -112,7 +112,7 @@ type Row = Record<string, unknown>;
 type Table = { key: string; title: string; subtitle?: string | null; columns: InsightColumn[]; rows: Row[]; total: number; truncated: boolean };
 export type InsightPayload = {
   metric: string; tab: "finance" | "customer" | "sales" | "people"; title: string; question: string;
-  period: CeoPeriod; as_of: string; filters: { customer_id: number | null; project_id: number | null; scope: string | null; branch_id?: number | null;
+  period: CeoPeriod; as_of: string; filters: { customer_id: number | null; project_id: number | null; scope: string | null; branch_id?: number | null; basis?: string | null;
     /** 4 Nov 2026 — Finance pages: every customer / branch / project for the scope pickers. */
     options?: { customers: FilterOption[]; projects: FilterOption[]; branches?: FilterOption[] } | null };
   kpis: Kpi[]; charts: Chart[]; segments: Segment[]; default_segment: string | null; default_segments?: string[] | null;
@@ -231,12 +231,16 @@ export type InsightExtra = { scope?: string; customer_id?: number | null; projec
   q?: string | null;
   /** 7 Nov 2026 — a clicked month of "How the year unfolded": the month the table opens on,
    *  the money series ticked on the dashboard (CSV) and the series of the bar clicked. */
-  fmonth?: string | null; series?: string | null; bar?: string | null };
+  fmonth?: string | null; series?: string | null; bar?: string | null;
+  /** 15 Dec 2026 — "invoice" = count Billed / Collected by the invoice date (the Customer
+   *  Ledger's rule, used from the Customer tab); blank = the work month (Finance tab). */
+  basis?: "invoice" | null };
 export function insightLink(metric: string, p: { anchor_month: string; kind: string }, extra: InsightExtra = {}): string {
   return `insights/${metric}${qs({ month: p.anchor_month, period: p.kind, scope: extra.scope,
     customer_id: extra.customer_id ?? undefined, branch_id: extra.branch_id ?? undefined,
     project_id: extra.project_id ?? undefined, q: extra.q || undefined,
-    fmonth: extra.fmonth || undefined, series: extra.series || undefined, bar: extra.bar || undefined })}`;
+    fmonth: extra.fmonth || undefined, series: extra.series || undefined, bar: extra.bar || undefined,
+    basis: extra.basis || undefined })}`;
 }
 
 /** A chart bucket key → the period it stands for (29 Oct 2026, click a bar):
@@ -290,6 +294,7 @@ function readParams() {
     series: parseSeriesParam(p.get("series")),
     fmonth: /^\d{4}-\d{2}$/.test(p.get("fmonth") || "") ? (p.get("fmonth") as string) : null,
     bar: asMoneyKey(p.get("bar")),
+    basis: p.get("basis") === "invoice" ? ("invoice" as const) : null,
   };
 }
 
@@ -305,7 +310,7 @@ export function CeoInsightPage() {
     set("customer_id", state.customer); set("project_id", state.project); set("branch_id", state.branch); set("scope", state.scope || null);
     set("q", state.q || null);
     set("series", state.series ? seriesParam(state.series) : null);
-    set("fmonth", state.fmonth); set("bar", state.bar);
+    set("fmonth", state.fmonth); set("bar", state.bar); set("basis", state.basis);
     if (url.toString() !== window.location.href) window.history.replaceState(window.history.state, "", url.toString());
   }, [state]);
   // The bar a page was opened from (`q`) narrows the first view only — a new period starts clean.
@@ -319,6 +324,7 @@ export function CeoInsightPage() {
   const url = `/api/dashboard/ceo/drill/${encodeURIComponent(metric)}${qs({
     month: state.month, period: state.period, customer_id: state.customer ?? undefined,
     project_id: state.project ?? undefined, branch_id: state.branch ?? undefined, scope: state.scope || undefined,
+    basis: state.basis || undefined,
   })}`;
   const { data, loading, error, retry } = useDeskData<InsightPayload>(url, { live: 60_000 });
 
@@ -359,7 +365,7 @@ export function CeoInsightPage() {
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
               <span className="text-xs font-semibold text-muted">Next:</span>
               {data.related.map((r) => (
-                <CrmLink key={r.metric + (r.scope ?? "")} to={insightLink(r.metric, data.period, { scope: r.scope, customer_id: state.customer, project_id: state.project, branch_id: state.branch })}
+                <CrmLink key={r.metric + (r.scope ?? "")} to={insightLink(r.metric, data.period, { scope: r.scope, customer_id: state.customer, project_id: state.project, branch_id: state.branch, basis: state.basis })}
                   className="rounded-full bg-surface-2 px-2.5 py-1 text-xs font-semibold text-brand-600 ring-1 ring-inset ring-subtle hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-900/30">
                   {r.label} →
                 </CrmLink>
@@ -394,8 +400,16 @@ const KPI_COLS: Record<number, string> = { 3: "xl:grid-cols-3", 4: "xl:grid-cols
 
 /** The table focus a clicked month of the money chart asks for: that month's invoices,
  *  narrowed to the bar's own field (a predicted bar names no invoice field). PURE. */
+/** "2026-04" → "Apr 2026" (a page with no chart has no month label to borrow). */
+export function monthWords(key: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(key);
+  if (!m) return key;
+  const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${names[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
+}
+
 export function moneyMonthFocus(month: string, bar: string | null, chartRows: Row[], tableRows: Row[]): TableFocus {
-  const label = String(chartRows.find((r) => r.key === month)?.label ?? month);
+  const label = String(chartRows.find((r) => r.key === month)?.label ?? monthWords(month));
   const s = bar ? moneySeriesOf(bar) : null;
   const where = bar && bar !== "predicted" && tableRows.some((r) => bar in r) ? bar : null;
   return { kpi: `bar:${month}:${bar ?? ""}`, label: [label, s?.label].filter(Boolean).join(" · "),
@@ -415,7 +429,10 @@ function InsightBody({ d, current, onPeriod, initialSearch = "", initialSeries =
   const [first, ...rest] = d.charts;
   const toneOfSeg = useMemo(() => Object.fromEntries(d.segments.map((s) => [s.key, s.tone])), [d.segments]);
   const [focus, setFocus] = useState<TableFocus | null>(() => {
-    if (initialMonth && first?.kind === "money") return moneyMonthFocus(initialMonth, initialBar, first.rows as Row[], d.tables[0]?.rows ?? []);
+    // 15 Dec 2026: the Finance pages carry no chart — a month opened from the dashboard
+    // still narrows the table to that month's invoices.
+    if (initialMonth) return moneyMonthFocus(initialMonth, initialBar,
+      (first?.kind === "money" ? first.rows : []) as Row[], d.tables[0]?.rows ?? []);
     return initialSearch
       ? { kpi: `bar:${initialSearch}`, label: initialSearch, where: null, sort: null, nonce: Date.now(), search: initialSearch } : null;
   });
@@ -476,7 +493,7 @@ function InsightBody({ d, current, onPeriod, initialSearch = "", initialSeries =
             const common = { label: k.label, tone: TILE_TONE[k.tone] ?? "brand", value: formatValue(k.value, k.format, true), sub: k.sub ?? undefined };
             if (k.go?.metric) {
               return <Tile key={k.key} {...common}
-                to={insightLink(k.go.metric, d.period, { scope: k.go.scope, customer_id: d.filters.customer_id, project_id: d.filters.project_id, branch_id: d.filters.branch_id })} />;
+                to={insightLink(k.go.metric, d.period, { scope: k.go.scope, customer_id: d.filters.customer_id, project_id: d.filters.project_id, branch_id: d.filters.branch_id, basis: d.filters.basis === "invoice" ? "invoice" : null })} />;
             }
             return <Tile key={k.key} {...common} active={focus?.kpi === k.key}
               onClick={d.tables.length ? () => openKpi(k) : undefined}

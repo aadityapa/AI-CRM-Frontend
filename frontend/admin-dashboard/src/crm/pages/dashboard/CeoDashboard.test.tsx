@@ -173,6 +173,9 @@ describe("CEO dashboard", () => {
     // 25 Nov 2026 — the Finance tab's three dials were removed (user ask).
     expect(screen.queryByText("Collection rate")).toBeNull();
     expect(screen.queryByText(/needle = billed so far/)).toBeNull();
+    // 15 Dec 2026 — the DSO and PO cover tiles were removed (user ask).
+    expect(screen.queryByText("DSO")).toBeNull();
+    expect(screen.queryByText("PO cover")).toBeNull();
     expect(screen.getByRole("tab", { name: /Finance/ }).getAttribute("aria-selected")).toBe("true");
     // 27 Oct 2026 — every money tile opens its own drill-down page at the SAME anchor + zoom.
     const billed = screen.getAllByText("Revenue (Ex. Tax)").map((e) => e.closest("a")).find(Boolean);
