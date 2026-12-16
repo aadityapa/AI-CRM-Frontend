@@ -43,7 +43,9 @@ export type StorySeries = {
   agg?: "sum" | "last" | "max";
 };
 export type StoryPreset = { key: string; label: string; keys: string[] };
-export type StoryStat = { label: string; value: string; sub: string; dot: string; ring?: number | null };
+export type StoryStat = { label: string; value: string; sub: string; dot: string; ring?: number | null;
+  /** 16 Dec 2026 — a CRM path the card opens in a new tab, with its words. */
+  to?: string | null; linkLabel?: string };
 export type StoryRow = { key: string; label: string; future?: boolean } & Record<string, unknown>;
 export type StoryTheme = "finance" | "customer" | "sales" | "people" | "billing";
 
@@ -241,7 +243,8 @@ export function StoryChart({
         {stats && stats.length > 0 && (
           <div className="relative mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
             {stats.slice(0, 4).map((s) => (
-              <HeadStat key={s.label} label={s.label} value={s.value} sub={s.sub} dot={s.dot} ring={s.ring ?? null} labelColor={t.label} subColor={t.sub} />
+              <HeadStat key={s.label} label={s.label} value={s.value} sub={s.sub} dot={s.dot} ring={s.ring ?? null} labelColor={t.label} subColor={t.sub}
+                to={s.to} linkLabel={s.linkLabel} />
             ))}
           </div>
         )}

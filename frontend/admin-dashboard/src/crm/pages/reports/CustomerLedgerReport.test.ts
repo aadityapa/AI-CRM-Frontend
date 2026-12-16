@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { EMPTY_LEDGER_FILTERS, activeFilterCount, fyLabelOf, ledgerQuery, money, shiftAnchor } from "./CustomerLedgerReport";
+import { EMPTY_LEDGER_FILTERS, activeFilterCount, approvalViewWords, fyLabelOf, ledgerQuery, money, shiftAnchor } from "./CustomerLedgerReport";
 import { attentionOrder, weekLogged, type TeamRow } from "../MyTeam";
 import { logStreak } from "../dashboard/EmployeeDashboard";
 
@@ -25,6 +25,17 @@ describe("customer ledger — the query and the words (27 Nov 2026)", () => {
     expect(shiftAnchor("2026-11-27", "quarter", -1)).toBe("2026-08-01");
     expect(shiftAnchor("2026-01-15", "month", -1)).toBe("2025-12-01");
     expect(money(118000)).toBe("1,18,000.00"); expect(money(0)).toBe("0.00"); expect(money(null)).toBe("—");
+  });
+});
+
+describe("customer ledger — the approval switch (16 Dec 2026)", () => {
+  it("opens on customer approved, sends the choice, and never counts it as a filter", () => {
+    expect(EMPTY_LEDGER_FILTERS.approved).toBe("true");
+    expect(ledgerQuery(EMPTY_LEDGER_FILTERS).approved).toBe("true");
+    expect(ledgerQuery({ ...EMPTY_LEDGER_FILTERS, approved: "false" }).approved).toBe("false");
+    expect(ledgerQuery({ ...EMPTY_LEDGER_FILTERS, approved: "" }).approved).toBeUndefined();
+    expect(activeFilterCount({ ...EMPTY_LEDGER_FILTERS, approved: "false" })).toBe(0);
+    expect(approvalViewWords("false")).toMatch(/not yet approved/);
   });
 });
 

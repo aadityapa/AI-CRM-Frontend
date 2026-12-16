@@ -25,7 +25,8 @@ import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Area, Bar, CartesianGrid, ComposedChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
-import { ArrowRight, BarChart3, Eye, LineChart as LineIcon, Sparkles } from "lucide-react";
+import { ArrowRight, BarChart3, ExternalLink, Eye, LineChart as LineIcon, Sparkles } from "lucide-react";
+import { crmUrl } from "../../router";
 import { neutral } from "../../../design-system/tokens/tokens";
 import { useTheme } from "../../../theme/ThemeProvider";
 import { inrCompact, num } from "../../components/controlTower";
@@ -54,8 +55,10 @@ function writeStore(key: string | undefined, v: unknown) {
 
 export function MoneyStoryChart({
   rows: rawRows, title, hint, ticked: tickedFromProps, initialPreset = "overview", withPredicted = true,
-  highlightMonth = null, onOpen, openLabel, onTickedChange, headerExtra, footer, storageKey, todayKey,
+  highlightMonth = null, onOpen, openLabel, onTickedChange, headerExtra, footer, storageKey, todayKey, statLinks,
 }: {
+  /** 16 Dec 2026 (user ask) — CRM paths the four header cards open in a new tab. */
+  statLinks?: Partial<Record<"revenue" | "received" | "due" | "predicted", string | null>>;
   rows: MoneyChartRow[];
   title: string;
   hint?: string;
@@ -184,17 +187,17 @@ export function MoneyStoryChart({
         </div>
 
         <div className="relative mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
-          <HeadStat label="Revenue (Ex. Tax)" value={inrCompact(totals.revenue_ex)}
+          <HeadStat label="Revenue (Ex. Tax)" value={inrCompact(totals.revenue_ex)} to={statLinks?.revenue} linkLabel="Open all invoices"
             sub={splitMissing ? `Inc Tax ${notSent}` : `Inc Tax ${inrCompact(totals.revenue_inc)}`} dot="#93c5fd" />
-          <HeadStat label="Received (Ex. Tax)" value={inrCompact(totals.received_ex)}
+          <HeadStat label="Received (Ex. Tax)" value={inrCompact(totals.received_ex)} to={statLinks?.received} linkLabel="Open invoices paid"
             sub={collectedPct === null ? "nothing billed yet"
               : splitMissing ? `${collectedPct}% of Revenue (Ex. Tax)`
               : `${collectedPct}% of Ex. Tax · with GST ${inrCompact(received)}`}
             dot="#6ee7b7" ring={collectedPct} />
-          <HeadStat label="Due (Ex. Tax)" value={inrCompact(totals.due_ex)}
+          <HeadStat label="Due (Ex. Tax)" value={inrCompact(totals.due_ex)} to={statLinks?.due} linkLabel="Open due, customer-wise"
             sub={splitMissing ? `Total Due ${notSent}` : `Total Due ${inrCompact(totals.total_due)} · Bank ${inrCompact(totals.due_bank)} · TDS ${inrCompact(totals.due_tds)}`} dot="#fca5a5" />
           {withPredicted
-            ? <HeadStat label="Predicted revenue" value={inrCompact(totals.predicted)}
+            ? <HeadStat label="Predicted revenue" value={inrCompact(totals.predicted)} to={statLinks?.predicted} linkLabel="Open projects & people"
                 sub={futureRows.length ? `incl. ${futureRows.length} month${futureRows.length === 1 ? "" : "s"} ahead` : "deployed team × rate"} dot="#f0abfc" />
             : <HeadStat label="Receivable TDS" value={inrCompact(totals.receivable_tds)} sub={`received ${inrCompact(totals.received_tds)}`} dot="#c4b5fd" />}
         </div>
@@ -355,20 +358,36 @@ export function GlassToggle<T extends string>({ value, options, onChange, label,
 
 /* ---------------------------------------------------------------- pieces */
 
-export function HeadStat({ label, value, sub, dot, ring = null, labelColor = "#c7d2fe", subColor = "#e0e7ff" }: {
+export function HeadStat({ label, value, sub, dot, ring = null, labelColor = "#c7d2fe", subColor = "#e0e7ff", to, linkLabel = "Open the list" }: {
   label: string; value: string; sub: string; dot: string; ring?: number | null; labelColor?: string; subColor?: string;
+  /** 16 Dec 2026 (user ask) — a CRM path: the card opens it in a NEW tab. */
+  to?: string | null; linkLabel?: string;
 }) {
-  return (
-    <div className="flex items-center gap-3 rounded-xl bg-[#ffffff1a] px-3 py-2 ring-1 ring-[#ffffff33] backdrop-blur-sm">
+  const body = (
+    <>
       {ring !== null && ring !== undefined ? <Ring pct={ring} color={dot} size={38} track="#ffffff33" text="#fff" /> : (
         <span aria-hidden className="h-8 w-1.5 shrink-0 rounded-full" style={{ background: dot }} />
       )}
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <div className="truncate text-[10px] font-bold uppercase tracking-[0.08em]" style={{ color: labelColor }}>{label}</div>
         <div className="tnum text-lg font-bold leading-tight">{value}</div>
         <div className="truncate text-[11px]" style={{ color: subColor }}>{sub}</div>
+        {to && (
+          <div className="mt-1 flex items-center gap-1 border-t border-[#ffffff33] pt-1 text-[11px] font-bold text-[#fff]">
+            {linkLabel}<ExternalLink className="h-3 w-3" aria-hidden />
+          </div>
+        )}
       </div>
-    </div>
+    </>
+  );
+  if (!to) {
+    return <div className="flex items-center gap-3 rounded-xl bg-[#ffffff1a] px-3 py-2 ring-1 ring-[#ffffff33] backdrop-blur-sm">{body}</div>;
+  }
+  return (
+    <a href={crmUrl(to)} target="_blank" rel="noopener noreferrer" title={`${label} — ${linkLabel} (opens in a new tab)`}
+       className="group flex items-center gap-3 rounded-xl bg-[#ffffff1a] px-3 py-2 text-[#fff] ring-1 ring-[#ffffff33] backdrop-blur-sm transition-colors hover:bg-[#ffffff33] hover:ring-[#ffffffaa] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#fff]">
+      {body}
+    </a>
   );
 }
 

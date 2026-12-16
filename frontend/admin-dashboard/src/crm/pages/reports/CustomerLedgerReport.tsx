@@ -10,10 +10,14 @@
  * Reading order: period + customer scope → the money board (billed · GST ·
  * received · TDS · balance, opening → closing) → filter bar (+ More filters) →
  * the ledger table with group-by, totals row and CSV / Excel.
+ *
+ * 16 Dec 2026: an approval switch — Customer approved (the default) · Not approved
+ * yet · All invoices — with counts; the opening balance, totals and the CSV / Excel
+ * follow the choice, and an unapproved line carries a "Not approved" chip.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  BookOpen, ChevronDown, ChevronRight, Download, FileSpreadsheet, Filter, RefreshCw, Search, X,
+  BadgeCheck, BookOpen, ChevronDown, ChevronRight, Clock3, Download, FileSpreadsheet, Filter, Layers, RefreshCw, Search, X,
 } from "lucide-react";
 import { authFetch } from "../../../api/client";
 import { crmGet, qs } from "../../api";
@@ -49,11 +53,13 @@ type Options = {
   owners: Opt[]; months: { key: string; label: string }[]; statuses: { key: string; label: string }[];
   stages: { key: string; label: string }[]; gst_types: { key: string; label: string }[]; tds: { key: string; label: string }[];
 };
+type ApprovalPart = { invoices: number; grand_total: number; balance: number };
 type Report = {
   title: string; window: { from: string | null; to: string | null; as_of: string };
   opening: { invoices: number; billed: number; balance: number }; totals: LedgerTotals; closing_balance: number;
   options: Options; rows: LedgerRow[]; groups?: { key: number | string; label: string; rows: LedgerRow[]; totals: LedgerTotals }[];
   total: number; page: number; limit: number; all_count: number;
+  approval?: { all: ApprovalPart; approved: ApprovalPart; not_approved: ApprovalPart };
 };
 
 export type PeriodMode = "fy" | "quarter" | "month" | "custom" | "all";
@@ -70,7 +76,7 @@ const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padSt
 export const EMPTY_LEDGER_FILTERS: LedgerFilters = {
   mode: "fy", anchor: isoDay(new Date()), from: "", to: "",
   customer_id: "", branch_id: "", project_id: "", employee_id: "", po_id: "", owner_id: "",
-  status: [], stage: [], gst_type: "", tds: "", amount_min: "", amount_max: "", days_late_min: "", irn: "", approved: "",
+  status: [], stage: [], gst_type: "", tds: "", amount_min: "", amount_max: "", days_late_min: "", irn: "", approved: "true",
   due_from: "", due_to: "", search: "", sort: "date", group_by: "", page_size: 50,
 };
 
@@ -98,11 +104,25 @@ export function ledgerQuery(f: LedgerFilters, page = 1): Record<string, string |
 export function activeFilterCount(f: LedgerFilters): number {
   let n = 0;
   for (const k of ["customer_id", "branch_id", "project_id", "employee_id", "po_id", "owner_id", "gst_type", "tds",
-    "amount_min", "amount_max", "days_late_min", "irn", "approved", "due_from", "due_to"] as const) if (f[k]) n += 1;
+    "amount_min", "amount_max", "days_late_min", "irn", "due_from", "due_to"] as const) if (f[k]) n += 1;
   if (f.status.length) n += 1;
   if (f.stage.length) n += 1;
   if (f.search.trim()) n += 1;
   return n;
+}
+
+/** The three views of the approval switch (16 Dec 2026). `approved` is the filter
+ *  value the server gets: "true" · "false" · "" (all). */
+export const APPROVAL_VIEWS = [
+  { key: "true", part: "approved", label: "Customer approved", hint: "Ready to map payments" },
+  { key: "false", part: "not_approved", label: "Not approved yet", hint: "Waiting for Sales to confirm" },
+  { key: "", part: "all", label: "All invoices", hint: "Approved and not approved" },
+] as const;
+
+/** What the downloads hold, in words. PURE. */
+export function approvalViewWords(approved: string): string {
+  return approved === "true" ? "customer approved invoices only"
+    : approved === "false" ? "invoices not yet approved by the customer" : "all invoices (approved and not)";
 }
 
 /** The FY label of an anchor day — "FY 2026-27". PURE. */
@@ -129,7 +149,7 @@ export const money = (n: number | null | undefined, dash = "—") =>
 /* ------------------------------------------------------------------ page */
 
 export function CustomerLedgerReport() {
-  const [f, setF] = useSessionState<LedgerFilters>("reports.ledger", EMPTY_LEDGER_FILTERS);
+  const [f, setF] = useSessionState<LedgerFilters>("reports.ledger.v2", EMPTY_LEDGER_FILTERS);
   const filters: LedgerFilters = { ...EMPTY_LEDGER_FILTERS, ...f };
   const set = (patch: Partial<LedgerFilters>) => setF((p) => ({ ...EMPTY_LEDGER_FILTERS, ...p, ...patch }));
   const [page, setPage] = useState(1);
@@ -188,7 +208,6 @@ export function CustomerLedgerReport() {
   if (filters.amount_min || filters.amount_max) chips.push({ label: `Grand total ${filters.amount_min ? `≥ ₹${filters.amount_min}` : ""} ${filters.amount_max ? `≤ ₹${filters.amount_max}` : ""}`.trim(), clear: () => set({ amount_min: "", amount_max: "" }) });
   if (filters.days_late_min) chips.push({ label: `${filters.days_late_min}+ days late`, clear: () => set({ days_late_min: "" }) });
   if (filters.irn) chips.push({ label: filters.irn === "true" ? "IRN recorded" : "IRN missing", clear: () => set({ irn: "" }) });
-  if (filters.approved) chips.push({ label: filters.approved === "true" ? "Customer approved" : "Awaiting customer approval", clear: () => set({ approved: "" }) });
   if (filters.due_from || filters.due_to) chips.push({ label: `Due ${filters.due_from ? `from ${fmtDateShort(filters.due_from)}` : ""} ${filters.due_to ? `to ${fmtDateShort(filters.due_to)}` : ""}`.trim(), clear: () => set({ due_from: "", due_to: "" }) });
   if (filters.search.trim()) chips.push({ label: `“${filters.search.trim()}”`, clear: () => { setSearch(""); set({ search: "" }); } });
 
@@ -244,11 +263,12 @@ export function CustomerLedgerReport() {
           )}
           <div className="ml-auto flex items-center gap-2">
             <button type="button" className={btnSecondary} onClick={() => void load()} disabled={loading}><RefreshCw size={14} /> Refresh</button>
-            <button type="button" className={btnSecondary} onClick={() => void download("csv")} disabled={!report || report.total === 0}><Download size={14} /> CSV</button>
+            <button type="button" className={btnSecondary} onClick={() => void download("csv")} disabled={!report || report.total === 0} title={`Downloads ${approvalViewWords(filters.approved)}`}><Download size={14} /> CSV</button>
             <button type="button" className="inline-flex items-center gap-1.5 rounded-control bg-gradient-to-r from-emerald-600 to-teal-600 px-3 py-2 text-xs font-bold text-[#fff] shadow-raised hover:brightness-110 disabled:opacity-50"
-              onClick={() => void download("xlsx")} disabled={!report || report.total === 0}><FileSpreadsheet size={14} /> Excel</button>
+              onClick={() => void download("xlsx")} disabled={!report || report.total === 0} title={`Downloads ${approvalViewWords(filters.approved)}`}><FileSpreadsheet size={14} /> Excel</button>
           </div>
         </div>
+        <ApprovalSwitch value={filters.approved} counts={report?.approval} onChange={(v) => { set({ approved: v }); setPage(1); }} />
         <div className="mt-3 flex flex-wrap items-end gap-2">
           <label className="block">
             <span className="mb-1 block text-[11px] font-semibold text-secondary">Customer</span>
@@ -298,7 +318,6 @@ export function CustomerLedgerReport() {
             <Sel label="Purchase order" value={filters.po_id} onChange={(v) => { set({ po_id: v }); setPage(1); }} options={[["", "Any PO"], ...(opt?.pos || []).map((g) => [String(g.id), g.name] as [string, string])]} />
             <Sel label="Sales owner" value={filters.owner_id} onChange={(v) => { set({ owner_id: v }); setPage(1); }} options={[["", "Anyone"], ...(opt?.owners || []).map((g) => [String(g.id), g.name] as [string, string])]} />
             <Sel label="e-Invoice (IRN)" value={filters.irn} onChange={(v) => { set({ irn: v }); setPage(1); }} options={[["", "Any"], ["true", "IRN recorded"], ["false", "IRN missing"]]} />
-            <Sel label="Customer approval" value={filters.approved} onChange={(v) => { set({ approved: v }); setPage(1); }} options={[["", "Any"], ["true", "Approved"], ["false", "Awaiting"]]} />
             <label className="block"><span className="mb-1 block text-[11px] font-semibold text-secondary">Grand total from ₹</span>
               <input type="number" className={`${CONTROL} w-full`} value={filters.amount_min} onChange={(e) => { set({ amount_min: e.target.value }); setPage(1); }} /></label>
             <label className="block"><span className="mb-1 block text-[11px] font-semibold text-secondary">Grand total up to ₹</span>
@@ -321,7 +340,7 @@ export function CustomerLedgerReport() {
               </button>
             ))}
             <button type="button" className="text-xs font-semibold text-muted hover:underline"
-              onClick={() => { setSearch(""); set({ ...EMPTY_LEDGER_FILTERS, mode: filters.mode, anchor: filters.anchor, from: filters.from, to: filters.to, sort: filters.sort, group_by: filters.group_by, page_size: filters.page_size }); setPage(1); }}>
+              onClick={() => { setSearch(""); set({ ...EMPTY_LEDGER_FILTERS, mode: filters.mode, anchor: filters.anchor, from: filters.from, to: filters.to, sort: filters.sort, group_by: filters.group_by, page_size: filters.page_size, approved: filters.approved }); setPage(1); }}>
               Clear all
             </button>
           </div>
@@ -329,6 +348,17 @@ export function CustomerLedgerReport() {
       </div>
 
       {error && <ErrorBox error={error} onRetry={() => void load()} />}
+
+      {filters.approved === "false" && report && report.total > 0 && (
+        <div className="flex items-start gap-2 rounded-card border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200">
+          <Clock3 size={16} className="mt-0.5 shrink-0" />
+          <div>
+            <b>{report.total} invoice{report.total === 1 ? "" : "s"} ({inrCompact(report.totals.grand_total)}) still waiting for the customer's approval.</b>{" "}
+            The Sales Manager / Sales Head confirms each one from My Tasks ▸ Confirm with customer. Only then do they move to the approved ledger and
+            can take a payment. Download this list in Excel to send it to Sales.
+          </div>
+        </div>
+      )}
 
       {/* ---------- money board ---------- */}
       {report && t && (
@@ -386,10 +416,10 @@ export function CustomerLedgerReport() {
                   const open = openGroups.has(k);
                   return (
                     <GroupRows key={k} label={g.label} totals={g.totals} open={open} onToggle={() => toggleGroup(k)}>
-                      {open && g.rows.map((r) => <Row key={r.invoice_id} r={r} />)}
+                      {open && g.rows.map((r) => <Row key={r.invoice_id} r={r} markApproval={filters.approved === ""} />)}
                     </GroupRows>
                   );
-                }) : report.rows.map((r) => <Row key={r.invoice_id} r={r} />)}
+                }) : report.rows.map((r) => <Row key={r.invoice_id} r={r} markApproval={filters.approved === ""} />)}
                 {report.total === 0 && (
                   <tr><td colSpan={12} className="p-8 text-center text-sm text-muted">No invoice matches — widen the period or clear a filter.</td></tr>
                 )}
@@ -418,7 +448,8 @@ export function CustomerLedgerReport() {
         )}
       </div>
       <p className="text-[11px] text-muted">
-        Every line is an issued tax invoice (Proformas are not invoices) on its invoice date. Basic = value before GST; GST split by the buyer's state
+        Every line is an issued tax invoice (Proformas are not invoices) on its invoice date — by default only the ones the customer has
+        approved; switch to "Not approved yet" to see the rest. The opening balance, totals and the CSV / Excel follow that choice. Basic = value before GST; GST split by the buyer's state
         (CGST + SGST within Maharashtra, IGST outside); Received = cash mapped to the invoice; TDS = booked on it, with what came in on Form 16A;
         Balance = grand total − received − TDS − settled adjustment. Opening + billed − received − TDS − adjusted = closing, over the lines shown.
       </p>
@@ -428,6 +459,37 @@ export function CustomerLedgerReport() {
 
 /* ------------------------------------------------------------------ bits */
 
+function ApprovalSwitch({ value, counts, onChange }: { value: string; counts?: Report["approval"]; onChange: (v: string) => void }) {
+  const look: Record<string, { icon: React.ReactNode; on: string; num: string }> = {
+    true: { icon: <BadgeCheck size={16} />, on: "border-emerald-500 bg-emerald-50 ring-emerald-500 dark:bg-emerald-900/20", num: "text-emerald-700 dark:text-emerald-300" },
+    false: { icon: <Clock3 size={16} />, on: "border-amber-500 bg-amber-50 ring-amber-500 dark:bg-amber-900/20", num: "text-amber-700 dark:text-amber-300" },
+    "": { icon: <Layers size={16} />, on: "border-brand-500 bg-brand-50 ring-brand-500 dark:bg-brand-900/20", num: "text-brand-700 dark:text-brand-300" },
+  };
+  return (
+    <div className="mt-3">
+      <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Customer approval">
+        {APPROVAL_VIEWS.map((v) => {
+          const on = value === v.key;
+          const c = counts?.[v.part];
+          const l = look[v.key];
+          return (
+            <button key={v.key || "all"} type="button" role="radio" aria-checked={on} onClick={() => onChange(v.key)}
+              className={`flex items-center gap-3 rounded-card border px-3 py-2 text-left transition ${on ? `${l.on} ring-1` : "border-subtle bg-surface-1 hover:bg-surface-2"}`}>
+              <span className={on ? l.num : "text-muted"}>{l.icon}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs font-bold text-primary">{v.label}</span>
+                <span className="block text-[11px] text-muted">{c ? `${inrCompact(c.grand_total)} · ${inrCompact(c.balance)} open` : v.hint}</span>
+              </span>
+              <span className={`text-lg font-bold tabular-nums ${on ? l.num : "text-secondary"}`}>{c ? c.invoices : "—"}</span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-1 text-[11px] text-muted">Showing {approvalViewWords(value)} — the CSV and Excel download exactly this.</p>
+    </div>
+  );
+}
+
 function Th({ children, right }: { children: React.ReactNode; right?: boolean }) {
   return <th className={`whitespace-nowrap px-3 py-2 text-[11px] font-bold uppercase tracking-wide ${right ? "text-right" : "text-left"}`}>{children}</th>;
 }
@@ -435,12 +497,15 @@ function Td({ children, right, className = "" }: { children: React.ReactNode; ri
   return <td className={`whitespace-nowrap px-3 py-2 tabular-nums ${right ? "text-right" : ""} ${className}`}>{children}</td>;
 }
 
-function Row({ r }: { r: LedgerRow }) {
+function Row({ r, markApproval }: { r: LedgerRow; markApproval?: boolean }) {
   return (
     <tr className="border-t border-subtle odd:bg-surface-1 even:bg-surface-2/40 hover:bg-brand-50/40 dark:hover:bg-brand-900/20">
       <Td>{fmtDateShort(r.invoice_date)}</Td>
       <Td><CrmLink to={`invoices/${r.invoice_id}`} className="font-semibold text-brand-600 hover:underline">{r.invoice_number}</CrmLink>
-        {r.proforma_number && <span className="block text-[10px] text-muted">{r.proforma_number}</span>}</Td>
+        {r.proforma_number && <span className="block text-[10px] text-muted">{r.proforma_number}</span>}
+        {markApproval && !r.customer_approved && (
+          <span className="mt-0.5 inline-block rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">Not approved</span>
+        )}</Td>
       <Td>{r.employee || "—"}{r.po_number && <span className="block text-[10px] text-muted">PO {r.po_number}</span>}</Td>
       <Td>{r.month_label || "—"}{r.period_label && <span className="block text-[10px] text-muted">{r.period_label}</span>}</Td>
       <Td right>{money(r.basic)}</Td>

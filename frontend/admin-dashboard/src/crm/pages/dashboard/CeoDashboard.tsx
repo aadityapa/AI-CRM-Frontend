@@ -421,8 +421,12 @@ const STAGE_STRIP: { stage: string; label: string; tab: string; tone: string }[]
 /** 21 Nov 2026 (CEO: "we paid 139 invoices and the dashboard did not move").
  *  The Invoices tabs count every invoice since the data start; this tab counts the
  *  invoices whose WORK month is in the period. One line ties the two together. */
-export function InvoiceStagesStrip({ s }: { s: InvoiceStages | null | undefined }) {
-  if (!s) return null;
+export function InvoiceStagesStrip({ s, extra }: { s: InvoiceStages | null | undefined;
+  /** 16 Dec 2026 — chips that used to be tiles (Ready to bill, the target), after the stages. */
+  extra?: React.ReactNode }) {
+  if (!s) return extra ? (
+    <div className="rounded-card border border-subtle bg-surface-1 p-3 shadow-raised"><div className="flex flex-wrap items-center gap-2">{extra}</div></div>
+  ) : null;
   const b = s.before;
   return (
     <div className="rounded-card border border-subtle bg-surface-1 p-3 shadow-raised">
@@ -443,6 +447,7 @@ export function InvoiceStagesStrip({ s }: { s: InvoiceStages | null | undefined 
             </CrmLink>
           );
         })}
+        {extra && <><span aria-hidden className="mx-1 h-5 w-px bg-[var(--border-subtle,#e2e8f0)]" />{extra}</>}
       </div>
       {b && b.count > 0 && (
         <p className="mt-2 text-xs text-secondary">
@@ -612,13 +617,8 @@ function FinanceTab({ d, period, showOnAccount = false }: { d: FinanceData; peri
   // with Revenue (Inc Tax) so both sides carry GST (the old rate put cash with GST
   // over billed before GST). An older server without `money` keeps the old figures.
   const mo = d.money;
-  const revInc = mo?.revenue_inc ?? h.billed_incl_gst;
-  const received = mo ? (mo.received_bank ?? 0) + (mo.received_tds ?? 0) : h.collected;
-  const receivedPct = mo ? (revInc > 0 ? received / revInc * 100 : null) : h.collection_rate_pct;
   const totalDue = mo?.total_due ?? h.outstanding;
   const receivedEx = mo?.received_ex ?? null;
-  const receivedExPct = receivedEx !== null && h.billed > 0 ? receivedEx / h.billed * 100 : null;
-  const marginState = highGood(m.gross_margin_pct, 30, 15);
   // 8 Nov 2026 (user: "for now Gross margin — we do not track expense"): with people
   // cost switched off (Settings ▸ Organisation ▸ Billing) every cost / margin figure
   // is hidden; the tile becomes "Ready to bill".
@@ -665,58 +665,35 @@ function FinanceTab({ d, period, showOnAccount = false }: { d: FinanceData; peri
     <div className="space-y-4">
       <Alerts alerts={d.alerts} to={rev} where="Reports ▸ Revenue" />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        {/* 15 Dec 2026 (user ask) — the DSO and PO cover tiles are removed from every login. */}
-        <Tile label="Revenue (Ex. Tax)" value={inrCompact(h.billed)} to={drill("billed")} sub={`Inc Tax ${inrCompact(revInc)} · ${num(h.invoices)} invoices`}
-              foot={h.comparison_partial
-                ? <span className="text-[11px] text-muted" title="The previous period starts before the month Orbit has data from (Settings ▸ Billing ▸ Data starts from), so a % change would compare a full period with a few months.">no like-for-like comparison yet</span>
-                : <><Delta value={h.billed_mom_pct} label={period.comparison_label} />{!h.yoy_same_as_previous && <Delta value={h.billed_yoy_pct} label="YoY" />}</>} />
-        {/* 20 Nov 2026 (CEO ask) — Received on Revenue (Ex. Tax)'s own basis: a paid invoice
-            counts its whole value before GST, a partly paid one its share; with GST under it. */}
-        <Tile label={receivedEx !== null ? "Received (Ex. Tax)" : "Received (Bank + TDS)"}
-              value={inrCompact(receivedEx ?? received)} tone="success"
-              to={receivedEx !== null ? drill("billed", "received") : drill("collected")}
-              sub={receivedEx !== null
-                ? `${pct(receivedExPct, 0)} of Revenue (Ex. Tax) · with GST ${inrCompact(received)}`
-                : mo ? `${pct(receivedPct, 0)} of Inc Tax · Bank ${inrCompact(mo.received_bank ?? 0)} · TDS ${inrCompact(mo.received_tds ?? 0)}` : `${pct(receivedPct, 0)} of billed`}
-              foot={h.comparison_partial ? undefined : <Delta value={h.collected_mom_pct} label={period.comparison_label} />} />
-        <Tile label="Total Due" value={inrCompact(totalDue)} tone={totalDue > 0 ? "warning" : "neutral"} to={mo ? drill("billed", "due") : drill("outstanding")}
-              sub={mo ? `${mo.due_ex != null ? `Ex. Tax ${inrCompact(mo.due_ex)} · ` : ""}Bank ${inrCompact(mo.due_bank ?? 0)} · TDS ${inrCompact(mo.due_tds ?? 0)}${tdsExpected > 0 ? ` (${inrCompact(tdsExpected)} expected)` : ""}` : `${num(h.open_invoices)} open invoices`}
-              foot={mo ? (<span className="flex flex-col gap-0.5">
-                {/* 15 Dec 2026 (user rule) — an invoice reaches Due only once Sales confirms
-                    the customer approved it; until then it is shown here, not counted. */}
-                {awaitingApproval > 0 && (
-                  <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-300"
-                    title="Tax invoices generated but not yet confirmed as approved by the customer (Sales ▸ Customer approved). They join Total Due the moment Sales confirms.">
-                    + {inrCompact(awaitingApproval)} awaiting customer approval — not in Due</span>
-                )}
-                {onAccountNow > 0 && dueNet !== null ? (
-                <span className="text-[11px] font-semibold text-warning"
-                  title={`${inrCompact(onAccountNow)} is already in Received Amount but not mapped to any invoice. Once Finance maps it, Total Due drops by up to that much. Expected TDS = ${mo.tds_rate_pct ?? 10}% assumed on open invoices with no TDS booked yet.`}>
-                  {inrCompact(onAccountNow)} received, not mapped · really owed ≈ {inrCompact(dueNet)}</span>
-              ) : awaitingApproval > 0 ? null : <span className="text-[11px] text-muted" title="Every open invoice up to the end of the period, including earlier years">all open to date {inrCompact(h.outstanding)}</span>}
-              </span>) : undefined} />
-        {/* 15 Dec 2026 (user ask) — the Overdue tile is removed from the Finance tab. */}
-        {showCost ? (
-          <Tile label="Gross margin" value={pct(m.gross_margin_pct, 0)} tone={marginState === "ok" ? "success" : marginState === "warn" ? "warning" : "danger"} to={drill("margin")}
-                sub={`${inrCompact(m.gross_margin)} on ${inrCompact(m.cost)} people cost`}
-                foot={m.heads_without_ctc ? <span className="text-[11px] font-semibold text-warning">{num(m.heads_without_ctc)} heads without a CTC — cost understated</span> : undefined} />
-        ) : (
-          <Tile label="Ready to bill" value={inrCompact(ready?.amount ?? 0)} tone={(ready?.amount ?? 0) > 0 ? "warning" : "success"} to={drill("ready")}
-                sub={(ready?.count ?? 0) > 0 ? `${num(ready?.count ?? 0)} approved timesheet${ready?.count === 1 ? "" : "s"} not yet invoiced` : "every approved timesheet is invoiced"} />
-        )}
-        <Tile label={`${isFy ? "FY" : "Period"} target`} value={target === null ? "—" : pct(attainment, 0)}
-              tone={attainmentState(attainment) === "ok" ? "success" : attainmentState(attainment) === "warn" ? "warning" : "neutral"}
-              to={drill("target")} sub={scoped ? "company-wide — clear the customer filter to compare"
-                : target === null ? "no target set — Reports ▸ Revenue ▸ Targets"
-                : `of ${inrCompact(target)} · ${gap && gap > 0 ? `${inrCompact(gap)} to go` : "reached"}`}
-              foot={!scoped && target !== null && t.fy_projection != null
-                ? <span className="text-[11px] text-muted" title="Billed to date + the trailing 3-month average × the months left">FY projection {inrCompact(t.fy_projection)}</span>
-                : undefined} />
-      </div>
-
+      {/* 16 Dec 2026 (user ask) — the tile row (Revenue · Received · Total Due · Ready to bill /
+          Gross margin · target) is gone for every login: the same four figures are the cards of
+          "How the year unfolded", each opening its invoices in a new tab. Ready to bill and the
+          target moved into the invoice strip below. */}
       {/* 21 Nov 2026 — the period's invoices by stage, tied to the Invoices tabs. */}
-      <InvoiceStagesStrip s={d.invoice_stages} />
+      <InvoiceStagesStrip s={d.invoice_stages} extra={<>
+        <CrmLink to={drill("ready")}
+          className={`inline-flex items-center gap-1.5 rounded-pill border bg-surface-1 px-2.5 py-1 text-xs hover:shadow-raised ${(ready?.amount ?? 0) > 0 ? "border-sky-300 text-sky-700 dark:border-sky-500/40 dark:text-sky-300" : "border-subtle text-secondary"}`}
+          title="Approved timesheets with no invoice yet — the work to turn into a Proforma">
+          <span className="font-semibold">Ready to bill</span>
+          <span className="tnum">{num(ready?.count ?? 0)} timesheet{ready?.count === 1 ? "" : "s"}</span>
+          <span className="tnum text-muted">· {inrCompact(ready?.amount ?? 0)}</span>
+        </CrmLink>
+        {!scoped && (
+          <CrmLink to={drill("target")}
+            className={`inline-flex items-center gap-1.5 rounded-pill border bg-surface-1 px-2.5 py-1 text-xs hover:shadow-raised ${attainmentState(attainment) === "ok" ? "border-emerald-300 text-emerald-700 dark:border-emerald-500/40 dark:text-emerald-300" : "border-subtle text-secondary"}`}
+            title={target === null ? "No target set — use Targets at the top" : `Billed against the ${isFy ? "FY" : "period"} target${t.fy_projection != null ? ` · FY projection ${inrCompact(t.fy_projection)}` : ""}`}>
+            <span className="font-semibold">{isFy ? "FY" : "Period"} target</span>
+            <span className="tnum">{target === null ? "not set" : pct(attainment, 0)}</span>
+            {target !== null && <span className="tnum text-muted">· {gap && gap > 0 ? `${inrCompact(gap)} to go` : "reached"}</span>}
+          </CrmLink>
+        )}
+        {showCost && (
+          <CrmLink to={drill("margin")} className="inline-flex items-center gap-1.5 rounded-pill border border-subtle bg-surface-1 px-2.5 py-1 text-xs text-secondary hover:shadow-raised"
+            title={`${inrCompact(m.gross_margin)} on ${inrCompact(m.cost)} people cost`}>
+            <span className="font-semibold">Gross margin</span><span className="tnum">{pct(m.gross_margin_pct, 0)}</span>
+          </CrmLink>
+        )}
+      </>} />
 
       {/* 0 · Money received but not on any invoice yet (5 Nov 2026) — not in Collected. */}
       {showOnAccount && <OnAccountPanel oa={d.on_account} collectedLink={drill("collected")} />}
@@ -732,11 +709,14 @@ function FinanceTab({ d, period, showOnAccount = false }: { d: FinanceData; peri
           hint="Cash by the day it arrived, with GST · Mapped = recorded against invoices · On account = in Received Amount, not on an invoice yet · Billed stays by work month"
           headerExtra={<GlassToggle value={countedBy} options={COUNTED_BY_OPTIONS} onChange={setCountedBy} label="Counted by" />}
           stats={[
-            { label: "Cash received", value: inrCompact(cashTot.cash_in), sub: `${num(cashMonths)} month${cashMonths === 1 ? "" : "s"} with money in`, dot: "#22d3ee" },
+            { label: "Cash received", value: inrCompact(cashTot.cash_in), sub: `${num(cashMonths)} month${cashMonths === 1 ? "" : "s"} with money in`, dot: "#22d3ee",
+              to: drill("collected"), linkLabel: "Open the payments" },
             { label: "Mapped to invoices", value: inrCompact(cashTot.cash_mapped), sub: `${pct(shareOfPct(cashTot.cash_mapped, cashTot.cash_in), 0)} of cash received`, dot: "#10b981",
-              ring: shareOfPct(cashTot.cash_mapped, cashTot.cash_in) },
-            { label: "Paid earlier invoices", value: inrCompact(cashTot.cash_earlier), sub: cashTot.cash_earlier > 0 ? "invoices from before this period" : "all for this period's invoices", dot: "#a855f7" },
-            { label: "Still on account", value: inrCompact(cashTot.cash_on_account), sub: cashTot.cash_on_account > 0 ? "not Collected until Finance maps it" : "everything is mapped", dot: "#f59e0b" },
+              ring: shareOfPct(cashTot.cash_mapped, cashTot.cash_in), to: drill("collected"), linkLabel: "Open the payments mapped" },
+            { label: "Paid earlier invoices", value: inrCompact(cashTot.cash_earlier), sub: cashTot.cash_earlier > 0 ? "invoices from before this period" : "all for this period's invoices", dot: "#a855f7",
+              to: drill("collected"), linkLabel: "Open the payments" },
+            { label: "Still on account", value: inrCompact(cashTot.cash_on_account), sub: cashTot.cash_on_account > 0 ? "not Collected until Finance maps it" : "everything is mapped", dot: "#f59e0b",
+              to: drill("collected"), linkLabel: "Open money on account" },
           ]}
           ring={(r) => ({ pct: shareOfPct(num0(r.cash_mapped), num0(r.cash_in)), color: "#10b981" })}
           spotlightSub={(r) => (num0(r.cash_in) > 0 ? "of the cash that arrived is on an invoice" : "no money arrived this month")}
@@ -752,13 +732,25 @@ function FinanceTab({ d, period, showOnAccount = false }: { d: FinanceData; peri
           footer={<CashReconcile tot={cashTot} receivedBank={mo?.received_bank ?? null} periodWord={period.kind === "fy" ? "FY" : "period"} />} />
       ) : (
         <MoneyStoryChart rows={monthly} storageKey="crm.ceo.money" todayKey={thisMonthKey()}
+          statLinks={{
+            revenue: drill("billed"),
+            received: receivedEx !== null ? drill("billed", "received") : drill("collected"),
+            due: mo ? drill("billed", "due") : drill("outstanding"),
+            predicted: drill("predicted"),
+          }}
           title={`How ${period.kind === "fy" ? "the year" : "the period"} unfolded`}
           hint="Every figure by the invoice's work month · Bank = cash, TDS = what the customer withholds · Predicted = the deployed team × the rate in force that month"
           headerExtra={hasCash ? <GlassToggle value={countedBy} options={COUNTED_BY_OPTIONS} onChange={setCountedBy} label="Counted by" /> : undefined}
           onOpen={(row, s, ticked, e) => openBarLink(insightLink("billed", period, {
             ...scopeIds, fmonth: row.key, series: seriesParam(ticked), bar: s }), e)}
           openLabel={(row) => (row.future ? `Open the Billed page at ${row.label}` : `Open the invoices of ${row.label}`)}
-          footer={changed.length > 0 || onAccountNow > 0 ? (<div className="space-y-2">
+          footer={changed.length > 0 || onAccountNow > 0 || awaitingApproval > 0 ? (<div className="space-y-2">
+          {awaitingApproval > 0 && (
+            <p className="rounded-control border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200">
+              <span className="font-semibold">+ {inrCompact(awaitingApproval)} awaiting customer approval — not in Due.</span>{" "}
+              Tax invoices generated but not yet confirmed by Sales as approved by the customer; they join Due the moment Sales confirms.
+            </p>
+          )}
           {onAccountNow > 0 && (
             <p className="rounded-control border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
               <span className="font-semibold">{inrCompact(onAccountNow)} is already received but not mapped to any invoice.</span>{" "}
@@ -890,8 +882,6 @@ function CustomerTab({ d, period }: { d: CustomerData; period: CeoPeriod }) {
   const marginPct = s.billed ? ((s.billed - totalCost) / s.billed) * 100 : null;
   const marginState = highGood(marginPct, 30, 15);
   const lossMaking = d.customers.filter((c) => c.billed > 0 && c.margin < 0);
-  const growing = d.customers.filter((c) => c.change_pct !== null && c.change_pct > 0).length;
-  const shrinking = d.customers.filter((c) => c.change_pct !== null && c.change_pct < 0).length;
 
   // Charts: the period month by month with the top customers as series, then
   // four cuts of the customer book — billing, receivables, PO runway, people.
@@ -934,12 +924,12 @@ function CustomerTab({ d, period }: { d: CustomerData; period: CeoPeriod }) {
     const recvEx = sumOf("received_ex");
     // 20 Nov 2026 — Received / Due on Revenue (Ex. Tax)'s own basis (they add up to it).
     return [
-      { label: "Revenue (Ex. Tax)", value: inrCompact(ex), sub: `Inc Tax ${inrCompact(inc)}`, dot: "#7dd3fc" },
-      { label: "Received (Ex. Tax)", value: inrCompact(recvEx), sub: ex > 0 ? `${pct(shareOfPct(recvEx, ex), 0)} of Ex. Tax · with GST ${inrCompact(recv)}` : "nothing billed yet", dot: "#6ee7b7", ring: shareOfPct(recvEx, ex) },
-      { label: "Due (Ex. Tax)", value: inrCompact(sumOf("due_ex")), sub: `Total Due ${inrCompact(sumOf("total_due"))} · Bank ${inrCompact(sumOf("due_bank"))} · TDS ${inrCompact(sumOf("due_tds"))}`, dot: "#fca5a5" },
+      { label: "Revenue (Ex. Tax)", value: inrCompact(ex), sub: `Inc Tax ${inrCompact(inc)}`, dot: "#7dd3fc", to: drill("billed"), linkLabel: "Open all invoices" },
+      { label: "Received (Ex. Tax)", value: inrCompact(recvEx), sub: ex > 0 ? `${pct(shareOfPct(recvEx, ex), 0)} of Ex. Tax · with GST ${inrCompact(recv)}` : "nothing billed yet", dot: "#6ee7b7", ring: shareOfPct(recvEx, ex), to: drill("billed", "received"), linkLabel: "Open invoices paid" },
+      { label: "Due (Ex. Tax)", value: inrCompact(sumOf("due_ex")), sub: `Total Due ${inrCompact(sumOf("total_due"))} · Bank ${inrCompact(sumOf("due_bank"))} · TDS ${inrCompact(sumOf("due_tds"))}`, dot: "#fca5a5", to: drill("billed", "due"), linkLabel: "Open due, customer-wise" },
       showCost
-        ? { label: "Margin", value: inrCompact(mg), sub: `${pct(shareOfPct(mg, ex), 0)} after ${inrCompact(sumOf("cost"))} people cost`, dot: "#5eead4" }
-        : { label: "Overdue", value: inrCompact(s.overdue), sub: s.overdue > 0 ? `${pct(overdueSharePct, 0)} of what is owed, past the due date` : "nothing past the due date", dot: "#fca5a5" },
+        ? { label: "Margin", value: inrCompact(mg), sub: `${pct(shareOfPct(mg, ex), 0)} after ${inrCompact(sumOf("cost"))} people cost`, dot: "#5eead4", to: drill("margin"), linkLabel: "Open margin by customer" }
+        : { label: "Overdue", value: inrCompact(s.overdue), sub: s.overdue > 0 ? `${pct(overdueSharePct, 0)} of what is owed, past the due date` : "nothing past the due date", dot: "#fca5a5", to: drill("overdue"), linkLabel: "Open overdue invoices" },
     ];
   })() : (() => {
     const byName = custNames.map((name) => ({ name, total: sumOf(name) })).sort((a, b) => b.total - a.total);
@@ -947,8 +937,8 @@ function CustomerTab({ d, period }: { d: CustomerData; period: CeoPeriod }) {
     const top = byName.find((x) => !/^Others/i.test(x.name));
     const last = [...unfoldRows].reverse().find((r) => custNames.some((k) => num0(r[k]) > 0));
     return [
-      { label: "Revenue (Ex. Tax)", value: inrCompact(all), sub: `${num(named.length)} customers named`, dot: "#7dd3fc" },
-      { label: "Top customer", value: top ? top.name : "—", sub: top ? `${inrCompact(top.total)} · ${pct(shareOfPct(top.total, all), 0)} of revenue` : "no billing", dot: "#fde68a", ring: top ? shareOfPct(top.total, all) : null },
+      { label: "Revenue (Ex. Tax)", value: inrCompact(all), sub: `${num(named.length)} customers named`, dot: "#7dd3fc", to: drill("billed"), linkLabel: "Open all invoices" },
+      { label: "Top customer", value: top ? top.name : "—", sub: top ? `${inrCompact(top.total)} · ${pct(shareOfPct(top.total, all), 0)} of revenue` : "no billing", dot: "#fde68a", ring: top ? shareOfPct(top.total, all) : null, to: drill("customers"), linkLabel: "Open customers" },
       { label: "Top 3 share", value: pct(shareOfPct(byName.filter((x) => !/^Others/i.test(x.name)).slice(0, 3).reduce((a, x) => a + x.total, 0), all), 0), sub: "of the period's revenue", dot: "#c4b5fd" },
       { label: "Latest month", value: last ? inrCompact(custNames.reduce((a, k) => a + num0(last[k]), 0)) : "—", sub: last ? last.label : "no billing", dot: "#6ee7b7" },
     ];
@@ -990,16 +980,8 @@ function CustomerTab({ d, period }: { d: CustomerData; period: CeoPeriod }) {
     <div className="space-y-4">
       <Alerts alerts={d.alerts} to="customers" where="Customers" />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
-        <Tile label="Customers billing" value={num(s.customers_billing)} to={drill("customers")} sub={`of ${num(s.customers)} with activity`} />
-        <Tile label="Revenue (Ex. Tax)" value={inrCompact(s.billed)} to={drill("billed")} foot={<Delta value={s.change_pct} label={period.comparison_label} />} />
-        <Tile label="Received Bank" value={inrCompact(s.collected)} tone="success" to={drill("collected")} sub={`${pct(collectionPct, 0)} received of Inc Tax`} />
-        <Tile label="Outstanding" value={inrCompact(s.outstanding)} tone={s.outstanding > 0 ? "warning" : "neutral"} to={drill("outstanding")} />
-        <Tile label="Overdue" value={inrCompact(s.overdue)} tone={s.overdue > 0 ? "danger" : "success"} to={drill("overdue")} />
-        <Tile label="Heads in period" value={num(s.heads)} to={drill("deployed")} sub={`${num(s.heads_today)} deployed today`} />
-        <Tile label="Growing / shrinking" value={`${num(growing)} / ${num(shrinking)}`} tone={shrinking > growing ? "warning" : "success"} to={drill("customers", shrinking > growing ? "shrinking" : "growing")} sub={`accounts ${period.comparison_label}`} />
-        <Tile label="Top customer" value={pct(s.top1_share_pct, 0)} tone={s.concentration_risk ? "warning" : "neutral"} sub={s.top_customer ?? "—"} to={drill("customers")} />
-      </div>
+      {/* 16 Dec 2026 (user ask) — the tile row is gone; the cards of "How the year unfolded"
+          open the invoices behind each figure in a new tab, counted like the Customer Ledger. */}
 
       {/* 1 · How the period unfolded — 8 Nov 2026: the Finance tab's story chart, in the
           Customer tab's colours. Totals = the money words + people cost + margin; By

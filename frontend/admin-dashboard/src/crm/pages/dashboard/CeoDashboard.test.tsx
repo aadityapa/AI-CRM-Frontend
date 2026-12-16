@@ -180,6 +180,14 @@ describe("CEO dashboard", () => {
     // 27 Oct 2026 — every money tile opens its own drill-down page at the SAME anchor + zoom.
     const billed = screen.getAllByText("Revenue (Ex. Tax)").map((e) => e.closest("a")).find(Boolean);
     expect(billed?.getAttribute("href")).toMatch(/p=insights%2Fbilled&month=2026-09&period=fy/);
+    // 16 Dec 2026 — the tile row is gone: the band's cards open their invoices in a NEW tab.
+    expect(billed?.getAttribute("target")).toBe("_blank");
+    const predicted = screen.queryAllByText("Predicted revenue").map((e) => e.closest("a")).find(Boolean);
+    if (predicted) expect(predicted.getAttribute("href")).toMatch(/p=insights%2Fpredicted/);
+    const due = screen.getAllByText("Due (Ex. Tax)").map((e) => e.closest("a")).find(Boolean);
+    expect(due?.getAttribute("href")).toMatch(/p=insights%2F(billed|outstanding)/);   // no money split in this fixture → outstanding
+    const readyChip = screen.getByText("Ready to bill").closest("a");
+    expect(readyChip?.getAttribute("href")).toMatch(/insights%2Fready/);
     // Bar charts carry tick filters: series chips + a row list with All / None.
     // 9 Dec 2026 — the cash flow, ageing, who-we-bill and engagement-type panels are gone.
     expect(screen.queryAllByRole("checkbox", { name: /People cost/ }).length).toBe(0);
@@ -212,6 +220,9 @@ describe("CEO dashboard", () => {
     expect(screen.getAllByText("Internal", { selector: "span" }).length).toBe(1);   // the kind chip (the chart series is a label)
     expect(screen.getAllByText("External", { selector: "span" }).length).toBe(1);
     expect(localStorage.getItem("crm.ceo.tab")).toBe("customer");
+    // 16 Dec 2026 — the Customer tab's tile row is gone too.
+    expect(screen.queryByText("Customers billing")).toBeNull();
+    expect(screen.queryByText("Heads in period")).toBeNull();
     // The Finance reading order: alerts → unfolded (customers as series) → dials → four bar charts → the drill-down.
     expect(screen.getByText("HARMAN is 78% of billing")).toBeTruthy();
     expect(screen.getAllByRole("figure").length).toBe(3);
