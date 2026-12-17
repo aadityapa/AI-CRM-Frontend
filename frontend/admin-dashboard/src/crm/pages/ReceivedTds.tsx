@@ -30,6 +30,8 @@ import { ProofChip, blockNote, fmtDate, inr, isoDay } from "./receipts/receiptSh
 
 export type TdsAllocation = {
   invoice_id: number; amount: number; booked_here?: boolean;
+  /** TDS typed for this invoice above its TDS — kept as the customer's TDS in plus (17 Dec 2026). */
+  extra?: number;
   invoice_number?: string; invoice_date?: string | null; employee_name?: string | null;
   month_label?: string | null; branch_name?: string | null; grand_total?: number;
 };
@@ -434,8 +436,16 @@ export type TdsPlus = {
   total: number;
   by_branch: { branch_id: number | null; branch_name: string | null; amount: number }[];
   entries: { id: number; received_date: string | null; amount: number; plus: number; branch_id: number | null;
-    branch_name: string | null; certificate_number?: string | null; quarter?: string | null }[];
+    branch_name: string | null; certificate_number?: string | null; quarter?: string | null;
+    /** Invoices whose extra TDS (typed above their TDS) stayed on this entry. */
+    extra_from?: { invoice_id: number; invoice_number: string | null; extra: number }[] }[];
 };
+
+/** PURE: "extra from KRSW…-VTK ₹4,520" for a plus entry; "" when none recorded. */
+export function extraFromText(from: { invoice_number: string | null; invoice_id: number; extra: number }[] | undefined) {
+  return (from || []).filter((f) => f.extra > 0)
+    .map((f) => `${f.invoice_number || `#${f.invoice_id}`} ${inr(f.extra)}`).join(" · ");
+}
 
 function useTdsPlus(customerId: string | number | null, reloadKey = 0) {
   const [plus, setPlus] = useState<TdsPlus | null>(null);
@@ -470,7 +480,8 @@ function TdsPlusNote({ plus, branchId, customerName, skipId, onUse }: {
       <ul className="mt-2 space-y-1">
         {rows.slice(0, 4).map((e) => (
           <li key={e.id} className="flex flex-wrap items-center gap-2">
-            <span className="tabular-nums"><b>{inr(e.plus)}</b> of #{e.id} · {fmtDate(e.received_date)}{e.branch_name ? ` · ${e.branch_name}` : " · no branch"}{e.certificate_number ? ` · 16A ${e.certificate_number}` : ""}</span>
+            <span className="tabular-nums"><b>{inr(e.plus)}</b> of #{e.id} · {fmtDate(e.received_date)}{e.branch_name ? ` · ${e.branch_name}` : " · no branch"}{e.certificate_number ? ` · 16A ${e.certificate_number}` : ""}
+              {extraFromText(e.extra_from) && <span className="opacity-80"> · extra typed on {extraFromText(e.extra_from)}</span>}</span>
             {onUse && (
               <button type="button" className="rounded-full bg-purple-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-purple-700"
                 onClick={() => onUse(e.id)}>Use it</button>
@@ -773,7 +784,11 @@ function TdsEntryModal({ entry, canEdit, startMap, onClose, onChanged, onDelete 
                     <td className="py-1.5"><CrmLink to={`invoices/${a.invoice_id}`} className="font-semibold text-brand-600 hover:underline">{a.invoice_number || `#${a.invoice_id}`}</CrmLink>
                       {a.booked_here && <span className="ml-1 rounded-full bg-amber-50 px-1.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200" title="The deduction was booked by this mapping">booked here</span>}</td>
                     <td className="text-xs text-secondary">{[a.employee_name, a.month_label].filter(Boolean).join(" · ") || "—"}</td>
-                    <td className="text-right font-semibold tabular-nums">{inr(a.amount)}</td>
+                    <td className="text-right tabular-nums"><span className="font-semibold">{inr(a.amount)}</span>
+                      {Number(a.extra || 0) > 0 && (
+                        <span className="block text-[11px] font-semibold text-purple-700 dark:text-purple-300"
+                          title="Typed for this invoice above its TDS — it stays with the customer as TDS in plus">
+                          + extra {inr(a.extra)} · TDS in plus</span>)}</td>
                     <td className="text-right">{canEdit && (
                       <button type="button" disabled={busy} className="rounded-control px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
                         onClick={() => void unmap(a.invoice_id)}>Unmap</button>)}</td>

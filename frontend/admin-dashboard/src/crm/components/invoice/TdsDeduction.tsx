@@ -1161,7 +1161,9 @@ function PartSplitTable({ part, invoice, tdsNow = 0 }: { part: ReturnType<typeof
 /** Same minimum as the server's `services/tds.MIN_UNDO_REASON`. */
 const UNDO_MIN = 10;
 
-type TdsReceipt = { id: number; payment_date: string | null; amount: number; transaction_id?: string | null; notes?: string | null };
+type TdsReceipt = { id: number; payment_date: string | null; amount: number; transaction_id?: string | null; notes?: string | null;
+  /** TDS typed above this invoice's TDS — kept with the customer as TDS in plus (17 Dec 2026). */
+  extra_amount?: number | null };
 
 /**
  * "TDS pending from client for this invoice" — the facts, the history, and
@@ -1267,7 +1269,11 @@ export function TdsDetailModal({ tds, invoiceNumber, canMark, onClose, onChanged
                     <span>{h.payment_date ? new Date(h.payment_date).toLocaleDateString() : "—"}
                       {h.transaction_id && <span className="ml-1.5 font-mono text-xs text-muted">{h.transaction_id}</span>}
                       {h.notes && <span className="ml-1.5 text-xs text-muted">{h.notes}</span>}</span>
-                    <span className="font-semibold tabular-nums">{inr(h.amount)}</span>
+                    <span className="text-right tabular-nums"><span className="font-semibold">{inr(h.amount)}</span>
+                      {Number(h.extra_amount || 0) > 0 && (
+                        <span className="block text-[11px] font-semibold text-purple-700 dark:text-purple-300"
+                          title="Typed for this invoice above its TDS — kept with the customer as TDS in plus">
+                          + extra TDS {inr(h.extra_amount)} · in plus</span>)}</span>
                   </li>
                 ))}
               </ul>

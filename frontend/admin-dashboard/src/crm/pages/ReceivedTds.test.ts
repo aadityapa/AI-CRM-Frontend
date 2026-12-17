@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { invoicesOfBranch, plusForBranch, quarterOf, tdsPlan } from "./ReceivedTds";
+import { extraFromText, invoicesOfBranch, plusForBranch, quarterOf, tdsPlan } from "./ReceivedTds";
 import { blockNote } from "./receipts/receiptShared";
 import { smallBalances } from "../components/invoice/SettleInFull";
 
@@ -53,5 +53,15 @@ describe("Received TDS", () => {
     expect(blockNote(null)).toBeNull();
     expect(blockNote("Waiting for the customer's approval")).toMatch(/approval pending/);
     expect(smallBalances([{ id: 1, balance_amount: 9.5 }, { id: 2, balance_amount: 23497 }, { id: 3, balance_amount: 0 }], 100)).toEqual([1]);
+  });
+});
+
+describe("extraFromText (17 Dec 2026: extra TDS recorded against its invoice)", () => {
+  it("names the invoice and the extra, and says nothing when none", () => {
+    const t = extraFromText([{ invoice_id: 7, invoice_number: "KRSW26-27-5-VTK", extra: 4520 }, { invoice_id: 8, invoice_number: null, extra: 0 }]);
+    expect(t).toContain("KRSW26-27-5-VTK");
+    expect(t).toMatch(/4,520/);
+    expect(t).not.toContain("#8");
+    expect(extraFromText(undefined)).toBe("");
   });
 });
