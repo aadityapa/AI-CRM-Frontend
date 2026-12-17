@@ -248,6 +248,19 @@ export const DEFAULT_SECTIONS: TdsSection[] = [
 ];
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+/** The invoice as the TDS dialog works on it (17 Dec 2026, Finance report): the
+ * cash to receive is the INVOICE TOTAL less the money really in (cash, TDS
+ * already booked) less the TDS now — never less a "Settle in full" adjustment
+ * left behind after its money was unmapped (KRSW26-27-5-VTK: ₹3,040 stale
+ * settlement made 10% TDS read ₹1,61,120 instead of ₹1,64,160). The server
+ * clears such a settlement the moment the invoice is refreshed. PURE. */
+export function fromInvoiceTotal<T extends Pick<TdsInvoice, "grand_total" | "balance_amount" | "paid_amount" | "tds_deducted" | "settled_adjustment">>(inv: T): T {
+  const paid = Number(inv.paid_amount) || 0;
+  const tds = Number(inv.tds_deducted) || 0;
+  const open = Math.max(0, round2((Number(inv.grand_total) || 0) - paid - tds));
+  return { ...inv, balance_amount: open, settled_adjustment: 0 };
+}
 export const inr = (v: number | null | undefined) =>
   v == null ? "—" : `₹${Number(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -372,9 +385,12 @@ export function TdsDeductionModal(props: TdsModalProps) {
 }
 
 function TdsDetailedModal({
-  invoice, initial, defaultRate = 10, sections = DEFAULT_SECTIONS, customerName, onClose, onSave, mode = "choose", onSaved, onSimple,
+  invoice: invoiceIn, initial, defaultRate = 10, sections = DEFAULT_SECTIONS, customerName, onClose, onSave, mode = "choose", onSaved, onSimple,
   customerId,
 }: TdsModalProps & { onSimple?: () => void }) {
+  const invoice = useMemo(() => fromInvoiceTotal(invoiceIn), [invoiceIn]);
+  const staleSettled = round2(Number(invoiceIn.settled_adjustment || 0));
+  const paidIn = round2(Number(invoice.paid_amount || 0));
   const [answer, setAnswer] = useState<Answer>(initial === null || initial?.base === "full" ? "none" : initial?.base === "part" || initial?.partial ? "part" : initial?.tdsIn ? "received" : "tds");
   // Partially Paid (16 Dec 2026): the TDS is recorded with the first payment —
   // the customer deducts it on the whole invoice when it books it (194J / 194C:
@@ -598,7 +614,7 @@ function TdsDetailedModal({
                     </div>
                   )}
                   <div className="rounded-control border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900 tabular-nums dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-100">
-                    {Number(invoice.paid_amount || 0) > 0 ? <>Open balance {inr(balance)}</> : <>Basic {inr(invoice.sub_total)} + GST {inr(gst)}</>}
+                    Invoice total {inr(invoice.grand_total)}{paidIn > 0 && <> − received {inr(paidIn)}</>}
                     {partTdsAmt > 0 && <> − TDS {r}% {inr(partTdsAmt)}</>}
                     {" "}= <b>{inr(cashDue)}</b> to receive in cash
                   </div>
@@ -640,7 +656,7 @@ function TdsDetailedModal({
               <div className="space-y-3">
                 <div className="rounded-control border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 tabular-nums dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
                   TDS = Basic {inr(invoice.sub_total)} × {rateOk ? `${r}%` : "rate"}{rateOk && <> = <b>{inr(amount)}</b></>}
-                  {" "}· cash to receive = {Number(invoice.paid_amount || 0) > 0 ? <>open balance {inr(balance)}</> : <>Basic {inr(invoice.sub_total)} + GST {inr(gst)}</>} − TDS = <b>{inr(net)}</b>
+                  {" "}· cash to receive = Invoice total {inr(invoice.grand_total)}{paidIn > 0 && <> − received {inr(paidIn)}</>} − TDS = <b>{inr(net)}</b>
                   <span className="mt-0.5 block text-[11px] opacity-80">Customer paying only part of this now? Choose <b>Partially Paid</b> above — the TDS is recorded and the rest stays due.</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="Common TDS rates">
@@ -789,7 +805,12 @@ function TdsDetailedModal({
             {Number(invoice.paid_amount || 0) > 0 && (
               <div className="flex justify-between"><dt className="text-muted">Already received</dt><dd className="tabular-nums text-primary">− {inr(invoice.paid_amount)}</dd></div>
             )}
-            <div className="flex justify-between"><dt className="text-muted">Open balance</dt><dd className="tabular-nums text-primary">{inr(balance)}</dd></div>
+            {tdsAlready && (
+              <div className="flex justify-between"><dt className="text-muted">TDS already booked</dt><dd className="tabular-nums text-primary">− {inr(invoice.tds_deducted)}</dd></div>
+            )}
+            {(paidIn > 0 || tdsAlready) && (
+              <div className="flex justify-between"><dt className="text-muted">Still open</dt><dd className="tabular-nums text-primary">{inr(balance)}</dd></div>
+            )}
             {partTdsAmt > 0 && (
               <div className="flex justify-between text-amber-700 dark:text-amber-300">
                 <dt>TDS {r}%<span className="block text-[11px]">on {inr(invoice.sub_total)}</span></dt>
@@ -808,6 +829,12 @@ function TdsDetailedModal({
               </div>
             )}
           </dl>
+          {staleSettled > 0 && (
+            <p className="rounded-control border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-snug text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+              An old &ldquo;Settle in full&rdquo; of <b className="tabular-nums">{inr(staleSettled)}</b> on this invoice no longer applies —
+              the payment it went with was removed. It is cleared when you save, so the cash is worked out from the invoice total.
+            </p>
+          )}
           <div className="rounded-control bg-emerald-50 p-3 dark:bg-emerald-950/30">
             <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
               {answer === "part" ? "From the received amount (bank) — now" : deducted ? "From the received amount (bank)" : "To receive from the customer"}
@@ -817,7 +844,7 @@ function TdsDetailedModal({
               <p className="mt-1 text-[11px] leading-snug tabular-nums text-emerald-800/80 dark:text-emerald-200/80">
                 {byReceived
                   ? <>The amount you typed — mapped as cash</>
-                  : <>Open balance {inr(balance)} − TDS {inr(amount)}{Number(invoice.paid_amount || 0) > 0 ? "" : <> · i.e. Basic {inr(invoice.sub_total)} + GST {inr(gst)} − TDS</>}</>}
+                  : <>Invoice total {inr(invoice.grand_total)}{paidIn > 0 && <> − received {inr(paidIn)}</>} − TDS {inr(amount)}</>}
               </p>
             )}
           </div>

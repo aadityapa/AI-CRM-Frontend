@@ -105,3 +105,13 @@ describe("what a payment paid for", () => {
     expect(sharePct(36076.32, 0)).toBe(100);
   });
 });
+
+describe("fromInvoiceTotal (17 Dec 2026)", () => {
+  it("works the open amount out from the invoice total, ignoring a stale settlement", async () => {
+    const { fromInvoiceTotal } = await import("./TdsDeduction");
+    const inv = fromInvoiceTotal({ grand_total: 179360, balance_amount: 176320, paid_amount: 0, tds_deducted: 0, settled_adjustment: 3040 });
+    expect(inv.balance_amount).toBe(179360);
+    const paid = fromInvoiceTotal({ grand_total: 179360, balance_amount: 100000, paid_amount: 79360, tds_deducted: 0 });
+    expect(paid.balance_amount).toBe(100000);
+  });
+});
