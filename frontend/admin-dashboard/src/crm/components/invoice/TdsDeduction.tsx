@@ -391,7 +391,7 @@ function TdsDetailedModal({
   const invoice = useMemo(() => fromInvoiceTotal(invoiceIn), [invoiceIn]);
   const staleSettled = round2(Number(invoiceIn.settled_adjustment || 0));
   const paidIn = round2(Number(invoice.paid_amount || 0));
-  const [answer, setAnswer] = useState<Answer>(initial === null || initial?.base === "full" ? "none" : initial?.base === "part" || initial?.partial ? "part" : initial?.tdsIn ? "received" : "tds");
+  const [answer, setAnswer] = useState<Answer>(initial === null || initial?.base === "full" ? "none" : initial?.base === "part" || initial?.partial ? "part" : "tds");
   // Partially Paid (16 Dec 2026): the TDS is recorded with the first payment —
   // the customer deducts it on the whole invoice when it books it (194J / 194C:
   // at credit or payment, whichever is earlier). Off when TDS is already booked.
@@ -469,7 +469,7 @@ function TdsDetailedModal({
   const problem = answer === "none" ? ""
     : answer === "part" ? (partWithTds && !rateOk ? `Enter a TDS rate between 0 and ${MAX_TDS_RATE} %`
       : partTdsAmt > balance + 0.001 ? `TDS is more than the open balance ${inr(balance)}`
-      : partWithTds && part.problem.startsWith("That pays") ? `That pays everything left after TDS (${inr(cashDue)}) — choose "Paid Amount (TDS pending)" or "TDS received"`
+      : partWithTds && part.problem.startsWith("That pays") ? `That pays everything left after TDS (${inr(cashDue)}) — choose "Paid Amount (TDS pending)"`
       : part.problem)
     : byReceived ? (split.problem || (highTds && !bigTdsOk ? `TDS of ${split.pct}% is unusually high — record a part payment, or tick that it really is TDS` : ""))
     : zeroTds ? `0% means no TDS — press "0% · No TDS" to map the full balance`
@@ -546,15 +546,12 @@ function TdsDetailedModal({
             </button>
           )}
           <DialogSection n={1} title="What did the customer pay?" tone={answer === "part" ? "sky" : "amber"} done>
-            <div className={`grid gap-3 ${mode === "choose" ? "sm:grid-cols-3" : ""}`} role="radiogroup" aria-label="What did the customer pay">
+            <div className={`grid gap-3 ${mode === "choose" ? "sm:grid-cols-2" : ""}`} role="radiogroup" aria-label="What did the customer pay">
               <ChoiceCard on={answer === "tds"} onClick={() => setAnswer("tds")} icon={Percent} tone="amber"
                 title="Paid Amount (TDS pending)" tag="Form 16A awaited"
                 sub={<>Full bill paid less TDS; the Form 16A has not come yet — the TDS is followed as <b className="font-semibold">pending from client</b>.</>} />
-              {mode === "choose" && (
-                <ChoiceCard on={gotTds} onClick={() => setAnswer("received")} icon={FileCheck2} tone="emerald"
-                  title="TDS received" tag="Form 16A in hand"
-                  sub={<>Full bill paid less TDS and the TDS already shows on the Form 16A / 26AS — it goes into <b className="font-semibold">Received TDS</b> now.</>} />
-              )}
+              {/* 17 Dec 2026 (Finance): the "TDS received · Form 16A in hand" card is removed —
+                  received TDS is recorded on the Received TDS page. */}
               {mode === "choose" && (
                 <ChoiceCard on={answer === "part"} onClick={() => setAnswer("part")} icon={Split} tone="sky"
                   title="Partially Paid" tag="rest later"

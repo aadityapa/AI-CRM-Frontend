@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { quarterOf, tdsPlan } from "./ReceivedTds";
+import { invoicesOfBranch, plusForBranch, quarterOf, tdsPlan } from "./ReceivedTds";
 import { blockNote } from "./receipts/receiptShared";
 import { smallBalances } from "../components/invoice/SettleInFull";
 
@@ -9,6 +9,29 @@ describe("Received TDS", () => {
     expect(p.take).toEqual({ 2: 120, 1: 30 });
     expect(p.left).toBe(0);
     expect(tdsPlan(50, [1], { 1: 100 }, { 1: 100 }, { 1: "200" }).over).toBeTruthy();
+  });
+  it("keeps TDS typed above an invoice's TDS as plus (17 Dec 2026)", () => {
+    // ₹15,000 typed on an invoice with ₹3,040 pending: 3,040 settles it, 11,960 stays in plus.
+    const p = tdsPlan(15000, [1], { 1: 3040 }, { 1: 3040 }, { 1: "15000" });
+    expect(p.take).toEqual({ 1: 3040 });
+    expect(p.extra).toEqual({ 1: 11960 });
+    expect(p.plus).toBe(11960);
+    expect(p.left).toBe(11960);
+    expect(p.over).toBe("");
+    // The plus is spoken for: an untyped invoice does not take it.
+    const q = tdsPlan(15000, [1, 2], { 1: 3040, 2: 5000 }, { 1: 3040, 2: 5000 }, { 1: "15000" });
+    expect(q.take[2]).toBe(0);
+  });
+  it("lists a branch's invoices and its TDS in plus", () => {
+    const rows = [{ id: 1, branch_id: 7 }, { id: 2, branch_id: 8 }, { id: 3, branch_id: null }];
+    expect(invoicesOfBranch(rows, 7).map((r) => r.id)).toEqual([1, 3]);
+    expect(invoicesOfBranch(rows, null).length).toBe(3);
+    const plus = { total: 500, by_branch: [], entries: [
+      { id: 10, received_date: null, amount: 900, plus: 300, branch_id: 7, branch_name: "Pune" },
+      { id: 11, received_date: null, amount: 200, plus: 200, branch_id: 8, branch_name: "Bangalore" },
+    ] };
+    expect(plusForBranch(plus, 7)).toEqual({ rows: [plus.entries[0]], total: 300 });
+    expect(plusForBranch(plus, null, 10).total).toBe(200);
   });
   it("names the Indian FY quarter", () => {
     expect(quarterOf("2026-11-20")).toBe("Q3 FY26-27");

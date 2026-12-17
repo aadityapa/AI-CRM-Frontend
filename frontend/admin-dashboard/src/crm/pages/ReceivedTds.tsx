@@ -50,6 +50,7 @@ type TdsOption = {
   id: number; invoice_number: string; invoice_date: string | null; employee_name?: string | null;
   month_label?: string | null; branch_name?: string | null; grand_total: number; balance_amount: number;
   tds_open: number; tds_cap: number; has_tds: boolean; payment_block?: string | null;
+  branch_id?: number | null;
 };
 type ReceiptOption = {
   id: number; received_date: string | null; amount: number; reference_number?: string | null;
@@ -59,28 +60,42 @@ type ReceiptOption = {
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /** PURE: what each ticked invoice takes — typed first, the rest in order from
- *  what is left (the server's `plan_tds`). */
+ *  what is left (the server's `plan_tds_plus`). 17 Dec 2026: a typed figure
+ *  above the invoice's TDS is no longer refused — the invoice takes its TDS
+ *  (`cap`) and the extra stays with the customer as TDS in plus. */
 export function tdsPlan(available: number, ids: number[], open: Record<number, number>, cap: Record<number, number>,
-                        typed: Record<number, string>): { take: Record<number, number>; left: number; over: string } {
+                        typed: Record<number, string>): {
+  take: Record<number, number>; extra: Record<number, number>; left: number; plus: number; over: string;
+} {
   const take: Record<number, number> = {};
+  const extra: Record<number, number> = {};
   let left = round2(available);
+  let plus = 0;
   let over = "";
   for (const id of ids) {
     const raw = typed[id];
     if (raw == null || raw === "") continue;
     const v = round2(Math.max(0, Number(raw) || 0));
-    if (v > round2(cap[id] ?? 0) + 0.004) over = over || "An amount is more than that invoice can take";
-    take[id] = v;
-    left = round2(left - v);
+    if (v > round2(left - plus) + 0.004) over = over || "The amounts are more than this TDS";
+    const t = round2(Math.min(v, Math.max(0, cap[id] ?? 0)));
+    take[id] = t;
+    if (v - t > 0.004) { extra[id] = round2(v - t); plus = round2(plus + v - t); }
+    left = round2(left - t);
   }
-  if (left < -0.004) over = over || "The amounts are more than this TDS";
+  let spare = round2(left - plus);
   for (const id of ids) {
     if (id in take) continue;
-    const v = Math.max(0, Math.min(round2(open[id] ?? 0), Math.max(0, left)));
-    take[id] = round2(v);
+    const v = round2(Math.max(0, Math.min(round2(open[id] ?? 0), Math.max(0, spare))));
+    take[id] = v;
+    spare = round2(spare - v);
     left = round2(left - v);
   }
-  return { take, left, over };
+  return { take, extra, left, plus, over };
+}
+
+/** PURE: the invoices of a branch — those billed to it, and those with no branch on record. */
+export function invoicesOfBranch<T extends { branch_id?: number | null }>(rows: T[], branchId: number | null): T[] {
+  return branchId ? rows.filter((o) => !o.branch_id || o.branch_id === branchId) : rows;
 }
 
 /** Quarter label for a date, Indian FY ("Q3 FY26-27"). */
@@ -103,7 +118,11 @@ export function ReceivedTdsPage({ scope, standalone = false }: {
   const canEdit = invEdit || pageEdit;
   const [toastNode, showToast] = useToast();
   const [rows, setRows] = useState<TdsEntry[]>([]);
-  const [meta, setMeta] = useState<(Meta & { total_received?: number; total_unmapped?: number }) | undefined>();
+  const [meta, setMeta] = useState<(Meta & {
+    total_received?: number; total_unmapped?: number; plus_total?: number; no_branch_plus?: number;
+    branches?: { id: number; name: string; plus: number }[];
+  }) | undefined>();
+  const [branchFilter, setBranchFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
@@ -137,6 +156,7 @@ export function ReceivedTdsPage({ scope, standalone = false }: {
       const res = await crmGet<TdsEntry[]>(`/api/tds-receipts${qs({
         search: debounced, sort_by: sort.by, sort_dir: sort.dir, page, limit: 20,
         customer_id: scopeCustomer ?? (customerFilter || undefined),
+        branch_id: branchFilter || undefined,
       })}`);
       setRows(res.data || []);
       setMeta(res.meta as any);
@@ -145,7 +165,7 @@ export function ReceivedTdsPage({ scope, standalone = false }: {
     } finally {
       setLoading(false);
     }
-  }, [debounced, sort, page, scopeCustomer, customerFilter]);
+  }, [debounced, sort, page, scopeCustomer, customerFilter, branchFilter]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     let id = 0;
@@ -171,8 +191,9 @@ export function ReceivedTdsPage({ scope, standalone = false }: {
         </span>) },
       { key: "mapped", label: "Mapped", align: "right", render: (r) => (
         Number(r.unallocated_amount) > 0
-          ? <span className="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-amber-800 ring-1 ring-inset ring-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-800">
-              {inr(r.unallocated_amount)} to map</span>
+          ? <span className="inline-flex rounded-full bg-purple-50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-purple-800 ring-1 ring-inset ring-purple-300 dark:bg-purple-950/40 dark:text-purple-200 dark:ring-purple-800"
+              title="On no invoice yet — TDS in plus with the customer. Map it, or leave it.">
+              {inr(r.unallocated_amount)} TDS in plus</span>
           : <span className="text-[11px] text-emerald-700 dark:text-emerald-300">Fully mapped · {r.allocations.length} invoice(s)</span>) },
       { key: "linked", label: "Received amount", render: (r) => r.linked_receipts.length ? (
         <span className="flex flex-col gap-0.5" onClick={(e) => e.stopPropagation()}>
@@ -215,7 +236,7 @@ export function ReceivedTdsPage({ scope, standalone = false }: {
           stats={[
             { label: "entries", value: meta?.total ?? rows.length },
             ...(meta?.total_received != null ? [{ label: "TDS received", value: inr(meta.total_received) }] : []),
-            ...(meta?.total_unmapped ? [{ label: "not mapped yet", value: inr(meta.total_unmapped) }] : []),
+            ...(meta?.total_unmapped ? [{ label: "TDS in plus (on no invoice)", value: inr(meta.total_unmapped) }] : []),
           ]}
           actions={addBtn || undefined} />
       ) : (
@@ -232,19 +253,51 @@ export function ReceivedTdsPage({ scope, standalone = false }: {
         </div>
       )}
       {error && <ErrorBox error={error} onRetry={load} />}
+      {(meta?.plus_total ?? 0) > 0 && (
+        <div className="rounded-card border border-purple-200 bg-purple-50 px-4 py-3 text-sm text-purple-950 dark:border-purple-800 dark:bg-purple-950/30 dark:text-purple-100">
+          <p><b>{inr(meta!.plus_total!)}</b> TDS from {scope?.customerName || customers.find((c) => c.value === customerFilter)?.label || "this customer"} is
+            in plus — received, but on no invoice yet. Use it on an invoice that needs TDS (open the entry ▸ Map to invoices), or leave it as it is.</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {(meta?.branches || []).filter((b) => b.plus > 0).map((b) => (
+              <button key={b.id} type="button" onClick={() => { setBranchFilter(branchFilter === String(b.id) ? "" : String(b.id)); setPage(1); }}
+                className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${branchFilter === String(b.id)
+                  ? "bg-purple-600 text-white ring-purple-600" : "bg-surface-1 text-purple-900 ring-purple-300 dark:text-purple-100 dark:ring-purple-700"}`}>
+                {b.name} · {inr(b.plus)}</button>
+            ))}
+            {(meta?.no_branch_plus ?? 0) > 0 && (
+              <button type="button" onClick={() => { setBranchFilter(branchFilter === "0" ? "" : "0"); setPage(1); }}
+                className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${branchFilter === "0"
+                  ? "bg-purple-600 text-white ring-purple-600" : "bg-surface-1 text-purple-900 ring-purple-300 dark:text-purple-100 dark:ring-purple-700"}`}>
+                No branch on record · {inr(meta!.no_branch_plus!)}</button>
+            )}
+          </div>
+        </div>
+      )}
       <DataTable<TdsEntry>
         columns={columns} rows={rows} meta={meta} loading={loading}
         search={search} onSearch={setSearch}
         sort={sort} onSort={(by) => setSort((s) => ({ by, dir: s.by === by && s.dir === "desc" ? "asc" : "desc" }))}
         onPage={setPage}
         onRowClick={(r) => setDetail({ entry: r })}
-        filters={!scope ? (
-          <select className="h-9 rounded-control border border-subtle bg-surface-1 px-2 text-sm" aria-label="Customer"
-            value={customerFilter} onChange={(e) => { setCustomerFilter(e.target.value); setPage(1); }}>
-            <option value="">All customers</option>
-            {customers.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-          </select>
-        ) : undefined}
+        filters={(
+          <span className="inline-flex flex-wrap gap-2">
+            {!scope && (
+              <select className="h-9 rounded-control border border-subtle bg-surface-1 px-2 text-sm" aria-label="Customer"
+                value={customerFilter} onChange={(e) => { setCustomerFilter(e.target.value); setBranchFilter(""); setPage(1); }}>
+                <option value="">All customers</option>
+                {customers.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+              </select>
+            )}
+            {(meta?.branches?.length ?? 0) > 0 && (
+              <select className="h-9 rounded-control border border-subtle bg-surface-1 px-2 text-sm" aria-label="Branch"
+                value={branchFilter} onChange={(e) => { setBranchFilter(e.target.value); setPage(1); }}>
+                <option value="">All branches</option>
+                {meta!.branches!.map((b) => <option key={b.id} value={b.id}>{b.name}{b.plus > 0 ? ` · ${inr(b.plus)} in plus` : ""}</option>)}
+                <option value="0">No branch on record</option>
+              </select>
+            )}
+          </span>
+        )}
         emptyMessage={debounced ? `Nothing matches “${debounced}”.` : "No TDS received yet — record the first Form 16A / 26AS credit with “Add received TDS”."}
         rowActions={canEdit ? (r) => (
           <span className="inline-flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
@@ -265,7 +318,12 @@ export function ReceivedTdsPage({ scope, standalone = false }: {
       {showAdd && (
         <TdsMapDialog customers={customers} presetCustomer={scope ? { id: scope.customerId, name: scope.customerName } : null}
           onClose={() => setShowAdd(false)}
-          onSaved={(msg) => { setShowAdd(false); showToast(msg); load(); }} />
+          onSaved={(msg) => { setShowAdd(false); showToast(msg); load(); }}
+          onUseExisting={(id) => {
+            crmGet<TdsEntry>(`/api/tds-receipts/${id}`)
+              .then((res) => { if (res.data) { setShowAdd(false); setDetail({ entry: res.data, map: true }); } })
+              .catch((e: any) => showToast(e?.message || "That entry could not be opened", "err"));
+          }} />
       )}
       {detail && (
         <TdsEntryModal entry={detail.entry} canEdit={canEdit} startMap={!!detail.map}
@@ -288,15 +346,16 @@ export function ReceivedTdsStandalonePage() {
 
 /* ------------------------------------------------------------------------ */
 
-function InvoicePicker({ options, loading, selected, typed, take, onToggle, onType }: {
+function InvoicePicker({ options, loading, selected, typed, take, extra = {}, customerName, branchName, onToggle, onType }: {
   options: TdsOption[]; loading: boolean; selected: Set<number>; typed: Record<number, string>;
-  take: Record<number, number>; onToggle: (id: number) => void; onType: (id: number, v: string) => void;
+  take: Record<number, number>; extra?: Record<number, number>; customerName?: string | null; branchName?: string | null;
+  onToggle: (id: number) => void; onType: (id: number, v: string) => void;
 }) {
   const [q, setQ] = useState("");
   const shown = options.filter((o) => selected.has(o.id) || !q.trim()
     || [o.invoice_number, o.employee_name, o.month_label, o.branch_name].filter(Boolean).join(" ").toLowerCase().includes(q.trim().toLowerCase()));
   if (loading) return <p className="text-xs text-muted">Loading invoices…</p>;
-  if (!options.length) return <p className="text-xs text-muted">No invoice of this customer has TDS left to map.</p>;
+  if (!options.length) return <p className="text-xs text-muted">{branchName ? `No invoice of ${branchName} has TDS left to map.` : "No invoice of this customer has TDS left to map."}</p>;
   return (
     <div className="space-y-2">
       <input className={inputCls} placeholder="Search invoice, employee, month, branch" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -330,9 +389,15 @@ function InvoicePicker({ options, loading, selected, typed, take, onToggle, onTy
                     className="h-7 w-28 rounded-control border border-subtle bg-surface-1 px-2 text-right text-xs tabular-nums text-primary"
                     value={typed[o.id] ?? ""} placeholder={String(take[o.id] ?? o.tds_open)}
                     aria-label={`TDS on ${o.invoice_number}`}
-                    title={o.has_tds ? `Up to ${inr(o.tds_cap)} pending` : `The customer deducted a different figure? Type it (up to ${inr(o.tds_cap)})`}
+                    title={o.has_tds ? `${inr(o.tds_cap)} is pending — type more and the rest stays with the customer as TDS in plus`
+                      : `The customer deducted a different figure? Type it — above ${inr(o.tds_cap)} the rest stays as TDS in plus`}
                     onChange={(e) => onType(o.id, e.target.value)} />
                 </label>
+              )}
+              {on && (extra[o.id] ?? 0) > 0 && (
+                <p className="ml-8 mt-1 rounded-control bg-purple-50 px-2 py-1 text-[11px] text-purple-900 ring-1 ring-inset ring-purple-200 dark:bg-purple-950/40 dark:text-purple-100 dark:ring-purple-800">
+                  <b>{inr(take[o.id] ?? 0)}</b> settles this invoice&apos;s TDS · <b>{inr(extra[o.id])}</b> stays with {customerName || "the customer"} as <b>TDS in plus</b> — use it on another invoice later, or leave it.
+                </p>
               )}
             </li>
           );
@@ -342,20 +407,77 @@ function InvoicePicker({ options, loading, selected, typed, take, onToggle, onTy
   );
 }
 
-function useTdsOptions(customerId: string | number | null) {
+type BranchOpt = { id: number; name: string };
+
+function useTdsOptions(customerId: string | number | null, reloadKey = 0) {
   const [options, setOptions] = useState<TdsOption[]>([]);
+  const [branches, setBranches] = useState<BranchOpt[]>([]);
   const [loading, setLoading] = useState(false);
   useEffect(() => {
-    if (!customerId) { setOptions([]); return undefined; }
+    if (!customerId) { setOptions([]); setBranches([]); return undefined; }
     let alive = true;
     setLoading(true);
     crmGet<TdsOption[]>(`/api/tds-receipts/invoice-options?customer_id=${customerId}`)
-      .then((r) => { if (alive) setOptions(r.data || []); })
-      .catch(() => { if (alive) setOptions([]); })
+      .then((r) => { if (alive) { setOptions(r.data || []); setBranches(((r.meta as any)?.branches || []) as BranchOpt[]); } })
+      .catch(() => { if (alive) { setOptions([]); setBranches([]); } })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [customerId]);
-  return { options, loading };
+  }, [customerId, reloadKey]);
+  return { options, branches, loading };
+}
+
+/** 17 Dec 2026: the customer's TDS in plus — Received TDS on no invoice yet. */
+export type TdsPlus = {
+  total: number;
+  by_branch: { branch_id: number | null; branch_name: string | null; amount: number }[];
+  entries: { id: number; received_date: string | null; amount: number; plus: number; branch_id: number | null;
+    branch_name: string | null; certificate_number?: string | null; quarter?: string | null }[];
+};
+
+function useTdsPlus(customerId: string | number | null, reloadKey = 0) {
+  const [plus, setPlus] = useState<TdsPlus | null>(null);
+  useEffect(() => {
+    if (!customerId) { setPlus(null); return undefined; }
+    let alive = true;
+    crmGet<TdsPlus>(`/api/tds-receipts/plus?customer_id=${customerId}`)
+      .then((r) => { if (alive) setPlus(r.data || null); })
+      .catch(() => { if (alive) setPlus(null); });
+    return () => { alive = false; };
+  }, [customerId, reloadKey]);
+  return plus;
+}
+
+/** PURE: entries of the plus that fit a branch (that branch, or no branch on record). */
+export function plusForBranch(plus: TdsPlus | null, branchId: number | null, skipId?: number) {
+  const rows = (plus?.entries || []).filter((e) => e.id !== skipId && (!branchId || !e.branch_id || e.branch_id === branchId));
+  return { rows, total: round2(rows.reduce((t, e) => t + e.plus, 0)) };
+}
+
+/** The customer's TDS in plus, with "Use it" per entry — Finance decides to use it or not. */
+function TdsPlusNote({ plus, branchId, customerName, skipId, onUse }: {
+  plus: TdsPlus | null; branchId: number | null; customerName?: string | null; skipId?: number;
+  onUse?: (entryId: number) => void;
+}) {
+  const { rows, total } = plusForBranch(plus, branchId, skipId);
+  if (!rows.length) return null;
+  return (
+    <div className="rounded-card border border-purple-200 bg-purple-50 p-3 text-xs text-purple-950 dark:border-purple-800 dark:bg-purple-950/30 dark:text-purple-100">
+      <p className="font-semibold">{customerName || "This customer"} already has <b>{inr(total)}</b> TDS in plus — received, but on no invoice yet.</p>
+      <p className="mt-0.5 opacity-80">Use it on an invoice that needs TDS, or leave it as it is. It stays with the customer until you map it.</p>
+      <ul className="mt-2 space-y-1">
+        {rows.slice(0, 4).map((e) => (
+          <li key={e.id} className="flex flex-wrap items-center gap-2">
+            <span className="tabular-nums"><b>{inr(e.plus)}</b> of #{e.id} · {fmtDate(e.received_date)}{e.branch_name ? ` · ${e.branch_name}` : " · no branch"}{e.certificate_number ? ` · 16A ${e.certificate_number}` : ""}</span>
+            {onUse && (
+              <button type="button" className="rounded-full bg-purple-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-purple-700"
+                onClick={() => onUse(e.id)}>Use it</button>
+            )}
+          </li>
+        ))}
+        {rows.length > 4 && <li className="opacity-80">+{rows.length - 4} more entries</li>}
+      </ul>
+    </div>
+  );
 }
 
 function useSelection(options: TdsOption[], available: number) {
@@ -376,12 +498,15 @@ function useSelection(options: TdsOption[], available: number) {
 }
 
 /** Add received TDS (create, optionally mapped at once). */
-function TdsMapDialog({ customers, presetCustomer, onClose, onSaved }: {
+function TdsMapDialog({ customers, presetCustomer, onClose, onSaved, onUseExisting }: {
   customers: { value: string; label: string }[];
   presetCustomer: { id: number; name?: string | null } | null;
   onClose: () => void; onSaved: (msg: string) => void;
+  onUseExisting?: (entryId: number) => void;
 }) {
   const [customerId, setCustomerId] = useState(presetCustomer ? String(presetCustomer.id) : "");
+  // 17 Dec 2026: which branch this TDS is for (like Received Amount); "" = not sure / several.
+  const [branchId, setBranchId] = useState("");
   const [receivedDate, setReceivedDate] = useState(isoDay(0));
   const [amount, setAmount] = useState("");
   const [certificate, setCertificate] = useState("");
@@ -395,8 +520,16 @@ function TdsMapDialog({ customers, presetCustomer, onClose, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const amt = Number(amount) || 0;
-  const { options, loading } = useTdsOptions(customerId || null);
+  const { options: allOptions, branches, loading } = useTdsOptions(customerId || null);
+  const plus = useTdsPlus(customerId || null);
+  const branchNum = branchId ? Number(branchId) : null;
+  const options = useMemo(() => invoicesOfBranch(allOptions, branchNum), [allOptions, branchNum]);
   const sel = useSelection(options, amt);
+  const customerName = presetCustomer?.name || customers.find((c) => c.value === customerId)?.label || null;
+  const branchName = branches.find((b) => b.id === branchNum)?.name || null;
+  useEffect(() => { setBranchId(""); }, [customerId]);
+  useEffect(() => { if (branches.length === 1) setBranchId(String(branches[0].id)); }, [branches]);
+  useEffect(() => { sel.reset(); }, [branchId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     sel.reset(); setReceiptId("");
     if (!customerId) { setReceiptOpts([]); return; }
@@ -416,7 +549,7 @@ function TdsMapDialog({ customers, presetCustomer, onClose, onSaved }: {
     setBusy(true); setError("");
     try {
       const res = await crmPost("/api/tds-receipts", {
-        customer_id: Number(customerId), received_date: receivedDate, amount: amt,
+        customer_id: Number(customerId), branch_id: branchNum, received_date: receivedDate, amount: amt,
         certificate_number: certificate.trim() || null, quarter: quarter.trim() || null, section: section || null,
         reference_number: reference.trim() || null, notes: notes.trim() || null,
         receipt_id: receiptId ? Number(receiptId) : null,
@@ -442,6 +575,23 @@ function TdsMapDialog({ customers, presetCustomer, onClose, onSaved }: {
                     {customers.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                   </select>
                 </label>
+              )}
+              {customerId && branches.length > 0 && (
+                <label className="sm:col-span-2 text-xs font-semibold text-secondary">Branch this TDS is for
+                  <select className={inputCls} value={branchId} onChange={(e) => setBranchId(e.target.value)}>
+                    <option value="">Not sure / more than one branch — show every invoice</option>
+                    {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select>
+                  <span className="mt-0.5 block text-[11px] font-normal text-muted">
+                    {branchName ? `Only ${branchName}'s invoices are listed below (and invoices with no branch on record).`
+                      : "Pick the branch the customer deducted it for — like Received Amount."}</span>
+                </label>
+              )}
+              {customerId && (
+                <div className="sm:col-span-2">
+                  <TdsPlusNote plus={plus} branchId={branchNum} customerName={customerName}
+                    onUse={onUseExisting ? (id) => onUseExisting(id) : undefined} />
+                </div>
               )}
               <label className="text-xs font-semibold text-secondary">Date received / credited
                 <input type="date" className={inputCls} value={receivedDate}
@@ -487,7 +637,8 @@ function TdsMapDialog({ customers, presetCustomer, onClose, onSaved }: {
           <DialogSection n={2} title="Invoices it covers" tone="emerald" optional done={sel.selected.size > 0}
             hint="Tick the invoices; the amount per invoice can be changed. What is not mapped can be mapped later.">
             {customerId ? <InvoicePicker options={options} loading={loading} selected={sel.selected} typed={sel.typed}
-              take={sel.plan.take} onToggle={sel.toggle} onType={(id, v) => sel.setTyped((m) => ({ ...m, [id]: v }))} />
+              take={sel.plan.take} extra={sel.plan.extra} customerName={customerName} branchName={branchName}
+              onToggle={sel.toggle} onType={(id, v) => sel.setTyped((m) => ({ ...m, [id]: v }))} />
               : <p className="text-xs text-muted">Pick the customer first.</p>}
           </DialogSection>
           <DialogSection n={3} title="Notes" optional>
@@ -498,9 +649,17 @@ function TdsMapDialog({ customers, presetCustomer, onClose, onSaved }: {
           <div className="font-bold text-primary">Where the TDS goes</div>
           <dl className="space-y-1">
             <div className="flex justify-between"><dt className="text-muted">TDS received</dt><dd className="font-semibold tabular-nums">{inr(amt)}</dd></div>
+            {branchName && <div className="flex justify-between"><dt className="text-muted">Branch</dt><dd className="font-semibold">{branchName}</dd></div>}
             <div className="flex justify-between"><dt className="text-muted">Mapped to {sel.plan.ids.length} invoice(s)</dt><dd className="font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">{inr(Math.max(0, amt - Math.max(0, sel.plan.left)))}</dd></div>
-            <div className="flex justify-between"><dt className="text-muted">Left to map later</dt><dd className="font-semibold tabular-nums">{inr(Math.max(0, sel.plan.left))}</dd></div>
+            {sel.plan.plus > 0 && (
+              <div className="flex justify-between"><dt className="text-muted">TDS in plus (more than the invoices&apos; TDS)</dt><dd className="font-semibold tabular-nums text-purple-700 dark:text-purple-300">{inr(sel.plan.plus)}</dd></div>
+            )}
+            <div className="flex justify-between"><dt className="text-muted">Left to map later</dt><dd className="font-semibold tabular-nums">{inr(Math.max(0, round2(sel.plan.left - sel.plan.plus)))}</dd></div>
           </dl>
+          {sel.plan.plus > 0 && (
+            <p className="rounded-control bg-purple-50 px-2 py-1 text-[11px] text-purple-900 dark:bg-purple-950/40 dark:text-purple-100">
+              {inr(sel.plan.plus)} stays with {customerName || "the customer"} as TDS in plus. It shows on this customer&apos;s Received TDS — use it on another invoice later, or leave it.</p>
+          )}
           <p className="text-[11px] text-muted">An invoice with no TDS booked yet gets the deduction booked by this mapping (it settles the invoice beside the cash) and is marked received at once.</p>
         </aside>
       </div>
@@ -519,8 +678,18 @@ function TdsEntryModal({ entry, canEdit, startMap, onClose, onChanged, onDelete 
   const [mapping, setMapping] = useState(startMap && entry.unallocated_amount > 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const { options, loading } = useTdsOptions(mapping ? entry.customer_id : null);
+  const { options: allOptions, branches, loading } = useTdsOptions(entry.customer_id);
+  const options = useMemo(() => invoicesOfBranch(allOptions, entry.branch_id || null), [allOptions, entry.branch_id]);
+  const plus = useTdsPlus(entry.customer_id);
   const sel = useSelection(options, Number(entry.unallocated_amount) || 0);
+  const setBranch = async (value: string) => {
+    setError("");
+    try {
+      const res = await crmPut<TdsEntry>(`/api/tds-receipts/${entry.id}`, { branch_id: value ? Number(value) : 0 });
+      sel.reset();
+      onChanged(res.message || "Branch saved", res.data as TdsEntry);
+    } catch (e: any) { setError(e?.message || "Could not change the branch"); }
+  };
   const [receiptOpts, setReceiptOpts] = useState<ReceiptOption[]>([]);
   useEffect(() => {
     crmGet<ReceiptOption[]>(`/api/tds-receipts/receipt-options?customer_id=${entry.customer_id}`)
@@ -558,13 +727,33 @@ function TdsEntryModal({ entry, canEdit, startMap, onClose, onChanged, onDelete 
       <div className="space-y-4">
         <div className="grid gap-2 sm:grid-cols-3">
           {[["TDS received", entry.amount, "text-primary"], ["Mapped", entry.allocated_amount, "text-emerald-700 dark:text-emerald-300"],
-            ["Left to map", entry.unallocated_amount, Number(entry.unallocated_amount) > 0 ? "text-amber-700 dark:text-amber-300" : "text-muted"]].map(([l, v, c]) => (
+            ["TDS in plus · on no invoice", entry.unallocated_amount, Number(entry.unallocated_amount) > 0 ? "text-purple-700 dark:text-purple-300" : "text-muted"]].map(([l, v, c]) => (
             <div key={String(l)} className="rounded-card border border-subtle bg-surface-2 px-3 py-2">
               <div className="text-[11px] font-semibold uppercase text-muted">{l}</div>
               <div className={`text-lg font-bold tabular-nums ${c}`}>{inr(Number(v))}</div>
             </div>
           ))}
         </div>
+        {(canEdit || entry.branch_name) && (
+          <section>
+            <h3 className="mb-1 text-sm font-bold text-primary">Branch</h3>
+            {canEdit && branches.length > 0 ? (
+              <select className={inputCls} value={entry.branch_id ? String(entry.branch_id) : ""} onChange={(e) => void setBranch(e.target.value)}
+                aria-label="Branch this TDS is for">
+                <option value="">Not sure / more than one branch</option>
+                {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            ) : <p className="text-sm text-secondary">{entry.branch_name || "No branch on record"}</p>}
+            <p className="mt-0.5 text-[11px] text-muted">{entry.branch_name
+              ? `Mapping lists ${entry.branch_name}'s invoices (and invoices with no branch on record).`
+              : "Pick the branch the customer deducted it for — mapping then lists that branch's invoices."}</p>
+          </section>
+        )}
+        {Number(entry.unallocated_amount) > 0 && (
+          <p className="rounded-control bg-purple-50 px-3 py-2 text-xs text-purple-900 ring-1 ring-inset ring-purple-200 dark:bg-purple-950/30 dark:text-purple-100 dark:ring-purple-800">
+            <b>{inr(entry.unallocated_amount)}</b> of this TDS is on no invoice — it stays with {entry.customer_name || "the customer"} as TDS in plus.
+            Map it to an invoice that needs TDS, or leave it as it is.</p>
+        )}
         <section>
           <h3 className="mb-1 flex items-center gap-1.5 text-sm font-bold text-primary"><FileText size={14} /> Invoices this TDS covers</h3>
           {entry.allocations.length === 0 ? <p className="text-xs text-muted">Not mapped to any invoice yet.</p> : (
@@ -610,10 +799,15 @@ function TdsEntryModal({ entry, canEdit, startMap, onClose, onChanged, onDelete 
         </section>
         {mapping && (
           <section className="rounded-card border border-emerald-200 p-3 dark:border-emerald-900">
-            <h3 className="mb-2 text-sm font-bold text-primary">Map {inr(entry.unallocated_amount)} to invoices</h3>
+            <h3 className="mb-2 text-sm font-bold text-primary">Map {inr(entry.unallocated_amount)} to invoices{entry.branch_name ? ` of ${entry.branch_name}` : ""}</h3>
+            <div className="mb-2"><TdsPlusNote plus={plus} branchId={entry.branch_id || null} customerName={entry.customer_name} skipId={entry.id} /></div>
             <InvoicePicker options={options} loading={loading} selected={sel.selected} typed={sel.typed}
-              take={sel.plan.take} onToggle={sel.toggle} onType={(id, v) => sel.setTyped((m) => ({ ...m, [id]: v }))} />
-            <p className="mt-2 text-xs text-muted">Left after this: <b className="text-primary">{inr(Math.max(0, sel.plan.left))}</b>{sel.plan.over ? <span className="ml-2 text-rose-600">{sel.plan.over}</span> : null}</p>
+              take={sel.plan.take} extra={sel.plan.extra} customerName={entry.customer_name} branchName={entry.branch_name}
+              onToggle={sel.toggle} onType={(id, v) => sel.setTyped((m) => ({ ...m, [id]: v }))} />
+            <p className="mt-2 text-xs text-muted">
+              {sel.plan.plus > 0 && <>TDS in plus after this: <b className="text-purple-700 dark:text-purple-300">{inr(sel.plan.left)}</b> (<b>{inr(sel.plan.plus)}</b> typed above the invoices&apos; TDS) · </>}
+              {sel.plan.plus <= 0 && <>Left after this: <b className="text-primary">{inr(Math.max(0, sel.plan.left))}</b></>}
+              {sel.plan.over ? <span className="ml-2 text-rose-600">{sel.plan.over}</span> : null}</p>
           </section>
         )}
         <DialogFailure message={error} />
