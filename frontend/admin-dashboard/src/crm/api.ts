@@ -96,7 +96,31 @@ function formatApiError(body: unknown, status: number): string {
   return `Request failed (${status})`;
 }
 
+/* Request-storm guard (16 Dec 2026). A page whose effect re-runs after every
+ * response asks for the same URL again and again; one such bug in the Customer
+ * Ledger flooded the server and took the app down for everyone. More than
+ * STORM_LIMIT identical GETs inside STORM_WINDOW_MS are refused in the browser. */
+export const STORM_LIMIT = 20;
+export const STORM_WINDOW_MS = 10_000;
+const recentGets = new Map<string, number[]>();
+
+/** PURE-ish — records one GET of `path` at `now`; true when it is one too many. */
+export function isRequestStorm(path: string, now: number, log: Map<string, number[]> = recentGets): boolean {
+  const times = (log.get(path) || []).filter((t) => now - t < STORM_WINDOW_MS);
+  times.push(now);
+  log.set(path, times);
+  if (log.size > 500) {
+    for (const [k, v] of log) if (!v.length || now - v[v.length - 1] >= STORM_WINDOW_MS) log.delete(k);
+  }
+  return times.length > STORM_LIMIT;
+}
+
 async function request<T = any>(path: string, init?: RequestInit): Promise<{ data: T; meta?: Meta; message: string }> {
+  if ((init?.method || "GET").toUpperCase() === "GET" && isRequestStorm(path, Date.now())) {
+    // eslint-disable-next-line no-console
+    console.error(`[crm] ${path} was requested more than ${STORM_LIMIT} times in ${STORM_WINDOW_MS / 1000}s — stopped to protect the server`);
+    throw new CrmApiError("This page kept asking the server for the same data, so it was stopped. Reload the page; if it happens again, tell the tech team.", 429, []);
+  }
   const res = await authFetch(path, init);
   let body: any = null;
   const text = await res.text();

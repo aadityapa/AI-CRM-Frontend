@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 
 import { DESK_CHANGED_EVENT, crmGet, crmPost, qs } from "../../api";
+import { watchVersion } from "./DeskWidgets";
 import { CrmLink } from "../../routerHooks";
 import { CONTROL, ICON_BTN, Tile, inrCompact, num } from "../../components/controlTower";
 import { DecisionDialog, type DecisionSpec } from "../../components/dialogKit";
@@ -162,7 +163,8 @@ export function InvoiceApprovals() {
   useEffect(() => {
     const on = () => reload();
     window.addEventListener(DESK_CHANGED_EVENT, on);
-    return () => window.removeEventListener(DESK_CHANGED_EVENT, on);
+    const unwatch = watchVersion(on);  // 17 Dec 2026: another login's change, within ~10 s
+    return () => { window.removeEventListener(DESK_CHANGED_EVENT, on); unwatch(); };
   }, [reload]);
 
   const set = (patch: Partial<Filters>) => setF((x) => ({ ...x, ...patch }));

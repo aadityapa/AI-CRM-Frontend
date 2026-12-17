@@ -150,7 +150,10 @@ export const money = (n: number | null | undefined, dash = "—") =>
 
 export function CustomerLedgerReport() {
   const [f, setF] = useSessionState<LedgerFilters>("reports.ledger.v2", EMPTY_LEDGER_FILTERS);
-  const filters: LedgerFilters = { ...EMPTY_LEDGER_FILTERS, ...f };
+  // Memoised on purpose (16 Dec 2026): a fresh object every render made `query`,
+  // `load` and the fetch effect run again after every response — an endless
+  // stream of ledger requests that took the server down.
+  const filters: LedgerFilters = useMemo(() => ({ ...EMPTY_LEDGER_FILTERS, ...f }), [f]);
   const set = (patch: Partial<LedgerFilters>) => setF((p) => ({ ...EMPTY_LEDGER_FILTERS, ...p, ...patch }));
   const [page, setPage] = useState(1);
   const [report, setReport] = useState<Report | null>(null);

@@ -59,7 +59,7 @@ describe("part payment — the rest comes later (30 Nov 2026)", () => {
     expect(sendsTds(c)).toBe(false);
     expect(locksCash(c)).toBe(true);
     expect(tdsPayload(c)).toBeNull();
-    expect(tdsChipText(c)).toMatch(/^Part payment ₹36,076\.32/);
+    expect(tdsChipText(c)).toMatch(/^Partially paid ₹36,076\.32/);
     expect(sendsTds({ ...c, base: "taxable", rate: 10 })).toBe(true);
     expect(HIGH_TDS_PCT).toBe(20);
   });

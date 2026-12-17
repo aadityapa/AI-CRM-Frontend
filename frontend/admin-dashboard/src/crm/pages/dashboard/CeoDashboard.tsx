@@ -43,7 +43,7 @@ import type { PeriodKind, StateTone } from "../../components/controlTower";
 import type { RevenueReportData } from "../reports/RevenueReport";
 import { PaceCard } from "./HiringControlTower";
 import type { HiringData } from "./HiringControlTower";
-import { useDeskData } from "./DeskWidgets";
+import { useDeskData, watchVersion } from "./DeskWidgets";
 import { subTabVisible } from "../../useAccess";
 import { useMeMaybe } from "../../CrmApp";
 import { BillingTracker } from "./BillingTracker";
@@ -267,7 +267,8 @@ function useApprovalsBadge(enabled: boolean): number {
     read();
     const timer = window.setInterval(read, 60_000);
     window.addEventListener(DESK_CHANGED_EVENT, read);
-    return () => { alive = false; window.clearInterval(timer); window.removeEventListener(DESK_CHANGED_EVENT, read); };
+    const unwatch = watchVersion(read);
+    return () => { alive = false; window.clearInterval(timer); unwatch(); window.removeEventListener(DESK_CHANGED_EVENT, read); };
   }, [enabled]);
   return count;
 }
@@ -1753,7 +1754,7 @@ function CeoDashboardInner({ tabs: allowed, canSetTargets = true, showOnAccount 
   // 20 Nov 2026 (user: "when Finance maps invoices the data must change"): re-read quietly
   // every minute while visible, on return to the tab and at once after any change made in
   // this browser (Map invoices, Record payment, Settle… — `announceDeskChange`).
-  const { data, loading, error, retry } = useDeskData<CeoPayload<unknown>>(url, { live: 60_000 });
+  const { data, loading, error, retry } = useDeskData<CeoPayload<unknown>>(url, { live: 60_000, watch: true });
   const [targetsOpen, setTargetsOpen] = useState(false);
   const [toast, showToast] = useToast();
   // The Targets dialog reads the Finance tab's `targets`; on another tab it

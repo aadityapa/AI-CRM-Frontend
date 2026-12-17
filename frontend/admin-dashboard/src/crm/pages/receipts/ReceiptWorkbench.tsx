@@ -699,7 +699,7 @@ export function MapInvoicesModal({ receipt, onClose, onSaved }: {
                                     className={`${inputCls} !h-8 !w-32 text-right text-sm font-bold tabular-nums`}
                                     value={typed[o.id] ?? String(plan.take[o.id] ?? 0)}
                                     readOnly={locksCash(tdsMap[o.id])}
-                                    title={locksCash(tdsMap[o.id]) ? "Set by the TDS step (amount received / part payment) — press Change to edit it" : undefined}
+                                    title={locksCash(tdsMap[o.id]) ? "Set by the TDS step (amount received / partially paid) — press Change to edit it" : undefined}
                                     onChange={(e) => setTyped((t) => ({ ...t, [o.id]: e.target.value }))} />
                                 </label>
                               ) : null}
@@ -770,6 +770,7 @@ export function MapInvoicesModal({ receipt, onClose, onSaved }: {
       {tdsAsk && (
         <TdsDeductionModal invoice={tdsAsk} initial={tdsMap[tdsAsk.id]} defaultRate={defaultRate} sections={sections}
           customerName={receipt.customer_name}
+          customerId={receipt.customer_id}
           available={Math.max(0, Math.round((available - ordered.filter((id) => id !== tdsAsk.id)
             .reduce((t, id) => t + (plan.take[id] || 0), 0)) * 100) / 100)}
           onClose={() => setTdsAsk(null)}

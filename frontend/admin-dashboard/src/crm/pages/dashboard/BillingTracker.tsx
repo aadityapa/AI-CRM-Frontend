@@ -22,6 +22,7 @@ import {
 
 import { authFetch } from "../../../api/client";
 import { DESK_CHANGED_EVENT, crmGet, qs } from "../../api";
+import { watchVersion } from "./DeskWidgets";
 import { CrmLink } from "../../routerHooks";
 import { CONTROL, FilteredBars, ICON_BTN, MiniStat, Panel, STATE_CHIP, Speedometer, Tile, inr, inrCompact, num, pct, thisMonthKey } from "../../components/controlTower";
 import { semanticAnchor } from "../../../design-system/tokens/tokens";
@@ -180,8 +181,10 @@ export function BillingTracker() {
     document.addEventListener("visibilitychange", bump);
     window.addEventListener(DESK_CHANGED_EVENT, bump);
     window.addEventListener("storage", onStorage);
+    const unwatch = watchVersion(bump);  // 17 Dec 2026: another login's change, within ~10 s
     return () => {
       window.clearInterval(timer);
+      unwatch();
       document.removeEventListener("visibilitychange", bump);
       window.removeEventListener(DESK_CHANGED_EVENT, bump);
       window.removeEventListener("storage", onStorage);

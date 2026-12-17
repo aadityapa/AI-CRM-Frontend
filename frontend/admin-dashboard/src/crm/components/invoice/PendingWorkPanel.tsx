@@ -350,7 +350,7 @@ function StepRail({ stage }: { stage: PendingStage }) {
 
 export function PendingWorkPanel({ onCount }: { onCount?: (n: number) => void }) {
   const [f, setF] = useSessionState<PendingFilters>("inv.pending", EMPTY_PENDING_FILTERS);
-  const filters = { ...EMPTY_PENDING_FILTERS, ...f };
+  const filters = useMemo(() => ({ ...EMPTY_PENDING_FILTERS, ...f }), [f]);
   const [page, setPage] = useSessionState("inv.pending.page", 1);
   const [moreOpen, setMoreOpen] = useSessionState("inv.pending.more", false);
   const [helpOpen, setHelpOpen] = useState(false);

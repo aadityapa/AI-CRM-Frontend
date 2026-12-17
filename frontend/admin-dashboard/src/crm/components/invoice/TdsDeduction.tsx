@@ -20,7 +20,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   ArrowLeft, BadgeCheck, CalendarClock, CheckCircle2, FileCheck2, Hourglass, Landmark, Percent, Receipt, RotateCcw,
-  SlidersHorizontal, Split, Wallet,
+  SlidersHorizontal, Split, Wallet, Banknote, Check, Undo2,
 } from "lucide-react";
 
 import { crmGet, crmPost } from "../../api";
@@ -37,7 +37,34 @@ export type TdsSection = { section: string; rate: number; label: string };
  * implied % (not sent). */
 export type TdsChoice = {
   rate: number; base: TdsBase; section?: string | null; amount: number; baseAmount: number; received?: number | null;
+  /** 16 Dec 2026 — "Partially Paid": the TDS (rate on the Basic Amount) is
+   * recorded now AND only `received` comes as cash; the rest of
+   * Basic + GST − TDS stays due. */
+  partial?: boolean;
+  /** 16 Dec 2026 — "TDS received": the Form 16A is in, so the TDS is marked
+   * received at once — from a Received TDS entry already recorded (`id`) or a
+   * new one recorded now (date · certificate · quarter · reference). */
+  tdsIn?: { id?: number | null; date?: string; certificate?: string; quarter?: string; reference?: string; label?: string } | null;
+  /** The TDS amount was typed (the customer deducted a different / extra
+   * amount) — sent as the amount, not the rate. */
+  exact?: boolean;
 };
+
+/** A Received TDS entry offered in the "TDS received" choice. */
+export type TdsReceiptOption = {
+  id: number; received_date?: string | null; amount: number; unallocated_amount: number;
+  certificate_number?: string | null; quarter?: string | null; section?: string | null;
+};
+
+/** PURE — Indian-FY quarter of a date, as Received TDS writes it ("Q3 FY26-27"). */
+export function fyQuarter(iso: string): string {
+  const d = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return "";
+  const m = d.getMonth() + 1;
+  const fy = m >= 4 ? d.getFullYear() : d.getFullYear() - 1;
+  const q = m >= 4 && m <= 6 ? 1 : m >= 7 && m <= 9 ? 2 : m >= 10 ? 3 : 4;
+  return `Q${q} FY${String(fy).slice(2)}-${String(fy + 1).slice(2)}`;
+}
 
 /** Same ceiling as the server's `services/tds.MAX_RATE`. */
 export const MAX_TDS_RATE = 30;
@@ -49,7 +76,7 @@ export const HIGH_TDS_PCT = 20;
  * "full" (1 Dec 2026): the typed amount clears the invoice, no TDS. */
 export const sendsTds = (c: TdsChoice | null | undefined): c is TdsChoice => !!c && c.base !== "part" && c.base !== "full";
 /** The invoice's cash is set by the pop-up (amount received / part payment / paid in full). */
-export const locksCash = (c: TdsChoice | null | undefined) => !!c && (c.base === "received" || c.base === "part" || c.base === "full");
+export const locksCash = (c: TdsChoice | null | undefined) => !!c && (c.base === "received" || c.base === "part" || c.base === "full" || !!c.partial);
 
 /** The usual TDS rates a "rest of the balance" is matched against. */
 export const USUAL_TDS_RATES = [10, 2, 1, 5];
@@ -166,15 +193,25 @@ export function receivedSplit(inv: Pick<TdsInvoice, "sub_total" | "balance_amoun
 /** PURE — the payload fields for one TDS choice (receipt + record-tds). */
 export function tdsPayload(c: TdsChoice) {
   if (c.base === "part" || c.base === "full") return null;
-  return c.base === "received"
+  const core = c.base === "received"
     ? { tds_rate: null, tds_base: "received", received_amount: c.received ?? null, section: c.section || null }
-    : { tds_rate: c.rate, tds_base: c.base, section: c.section || null };
+    : c.exact
+      ? { tds_rate: null, tds_base: "taxable", tds_amount: c.amount, section: c.section || null }
+      : { tds_rate: c.rate, tds_base: c.base, section: c.section || null };
+  if (!c.tdsIn) return core;
+  return c.tdsIn.id
+    ? { ...core, tds_receipt_id: c.tdsIn.id }
+    : { ...core, new_tds_receipt: {
+        received_date: c.tdsIn.date, certificate_number: c.tdsIn.certificate || null,
+        quarter: c.tdsIn.quarter || null, reference_number: c.tdsIn.reference || null } };
 }
 
 /** PURE — the chip on a ticked invoice before saving. */
 export function tdsChipText(c: TdsChoice) {
   if (c.base === "full") return `Paid in full ${inr(c.received ?? 0)} · no TDS`;
-  if (c.base === "part") return `Part payment ${inr(c.received ?? 0)} · no TDS now · the rest stays due`;
+  if (c.tdsIn) return `TDS ${inr(c.amount)} received${c.tdsIn.id ? ` · Received TDS #${c.tdsIn.id}` : ` · Form 16A${c.tdsIn.certificate ? ` ${c.tdsIn.certificate}` : ""}`} · bank pays the rest`;
+  if (c.partial) return `Partially paid ${inr(c.received ?? 0)} · TDS ${c.rate}% ${inr(c.amount)} pending from client`;
+  if (c.base === "part") return `Partially paid ${inr(c.received ?? 0)} · no TDS · the rest stays due`;
   return c.base === "received"
     ? `Received ${inr(c.received ?? 0)} · TDS ${inr(c.amount)} (${c.rate}%) pending from client`
     : `TDS ${c.rate}% · ${inr(c.amount)} pending from client`;
@@ -183,7 +220,7 @@ export function tdsChipText(c: TdsChoice) {
 /** PURE — words for how a booked TDS was worked out. */
 export function tdsBasisText(t: Pick<TdsInfo, "tds_rate" | "tds_base" | "base_amount">) {
   if (t.tds_base === "received") return `Rest of the balance after ${t.base_amount != null ? inr(t.base_amount) : "the amount"} received`;
-  if (t.tds_rate != null) return `${t.tds_rate}% on ${t.tds_base === "total" ? "the invoice total" : "the value before GST"}${t.base_amount != null ? ` (${inr(t.base_amount)})` : ""}`;
+  if (t.tds_rate != null) return `${t.tds_rate}% on ${t.tds_base === "total" ? "the invoice total" : "the Basic Amount"}${t.base_amount != null ? ` (${inr(t.base_amount)})` : ""}`;
   return "Amount entered by hand";
 }
 /** A booked TDS record as the server serialises it. */
@@ -256,12 +293,44 @@ export function TdsChip({ tds, onClick, compact }: { tds: TdsInfo; onClick?: () 
 
 /* ------------------------------------------------- the deduction pop-up */
 
-const choiceCls = (on: boolean) => `rounded-card border px-3 py-2.5 text-left text-sm transition-colors ${on
-  ? "border-amber-500 bg-amber-50 ring-2 ring-amber-400 dark:bg-amber-950/30"
-  : "border-subtle bg-surface-1 hover:border-amber-300"}`;
 const pill = (on: boolean) => `rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${on
   ? "border-amber-500 bg-amber-500 text-[#fff] shadow-raised"
   : "border-subtle bg-surface-1 text-secondary hover:border-amber-300 hover:text-primary"}`;
+
+/** 16 Dec 2026 — the TDS dialog's option card: icon tile, title, a short line,
+ * a check ring; `tone` colours the chosen card (amber for TDS, sky for part). */
+const CARD_TONE = {
+  amber: { on: "border-amber-400 bg-gradient-to-br from-amber-50 to-orange-50 ring-2 ring-amber-300/70 shadow-raised dark:from-amber-950/40 dark:to-orange-950/30 dark:ring-amber-700", tile: "bg-gradient-to-br from-amber-400 to-orange-500 text-[#fff]", tag: "text-amber-700 dark:text-amber-300", dot: "bg-amber-500 border-amber-500" },
+  sky: { on: "border-sky-400 bg-gradient-to-br from-sky-50 to-indigo-50 ring-2 ring-sky-300/70 shadow-raised dark:from-sky-950/40 dark:to-indigo-950/30 dark:ring-sky-700", tile: "bg-gradient-to-br from-sky-500 to-indigo-500 text-[#fff]", tag: "text-sky-700 dark:text-sky-300", dot: "bg-sky-500 border-sky-500" },
+  emerald: { on: "border-emerald-400 bg-gradient-to-br from-emerald-50 to-teal-50 ring-2 ring-emerald-300/70 shadow-raised dark:from-emerald-950/40 dark:to-teal-950/30 dark:ring-emerald-700", tile: "bg-gradient-to-br from-emerald-500 to-teal-500 text-[#fff]", tag: "text-emerald-700 dark:text-emerald-300", dot: "bg-emerald-500 border-emerald-500" },
+} as const;
+
+function ChoiceCard({ on, onClick, icon: Icon, title, tag, sub, tone = "amber", compact = false }: {
+  on: boolean; onClick: () => void; icon: LucideIcon; title: ReactNode; tag?: ReactNode; sub: ReactNode;
+  tone?: keyof typeof CARD_TONE; compact?: boolean;
+}) {
+  const t = CARD_TONE[tone];
+  return (
+    <button type="button" role="radio" aria-checked={on} onClick={onClick}
+      className={`group relative flex w-full items-start gap-3 rounded-card border text-left transition-all ${compact ? "p-3" : "p-3.5"} ${on
+        ? t.on : "border-subtle bg-surface-1 hover:-translate-y-px hover:border-strong hover:shadow-raised"}`}>
+      <span className={`grid shrink-0 place-items-center rounded-control transition-colors ${compact ? "h-9 w-9" : "h-10 w-10"} ${on
+        ? t.tile : "bg-surface-2 text-secondary group-hover:text-primary"}`}>
+        <Icon size={compact ? 17 : 19} aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold leading-snug text-primary">
+          {title}{tag && <span className={`ml-1 text-[11px] font-medium ${t.tag}`}>· {tag}</span>}
+        </span>
+        <span className="mt-0.5 block text-xs leading-snug text-muted">{sub}</span>
+      </span>
+      <span aria-hidden className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 transition-colors ${on
+        ? `${t.dot} text-[#fff]` : "border-subtle bg-surface-1"}`}>
+        {on && <Check size={12} strokeWidth={3} />}
+      </span>
+    </button>
+  );
+}
 
 /**
  * "Did the customer deduct TDS on this invoice?" — or did they pay only part of
@@ -271,7 +340,7 @@ const pill = (on: boolean) => `rounded-full border px-2.5 py-1 text-xs font-semi
  * stays due. `mode="record"` posts to the invoice's record-tds itself (invoice
  * page) and calls `onSaved`; it offers no part payment (there is no cash there).
  */
-type Answer = "tds" | "none" | "part";
+type Answer = "tds" | "none" | "part" | "received";
 
 type TdsModalProps = {
   invoice: TdsInvoice;
@@ -286,6 +355,8 @@ type TdsModalProps = {
   /** What is left on the received amount for this invoice (1 Dec 2026) — the
    * simple pop-up starts with it. Undefined when not known yet. */
   available?: number | null;
+  /** The customer — "TDS received" lists its Received TDS entries. */
+  customerId?: number | null;
 };
 
 /**
@@ -293,40 +364,85 @@ type TdsModalProps = {
  * the app works out the rest. "Record TDS" on the invoice page, and a TDS on the
  * invoice total, still use the detailed view.
  */
+// 16 Dec 2026 (user ask): ticking an invoice opens the TDS dialog (Yes TDS ·
+// No TDS · Part payment) straight away — the green "How much did … pay"
+// pop-up (QuickPaymentModal) is no longer shown; it is kept exported, unused.
 export function TdsDeductionModal(props: TdsModalProps) {
-  const { mode = "choose", initial } = props;
-  const [detailed, setDetailed] = useState(mode === "record" || initial?.base === "total");
-  if (detailed) {
-    return <TdsDetailedModal {...props} onSimple={mode === "choose" ? () => setDetailed(false) : undefined} />;
-  }
-  return <QuickPaymentModal {...props} onDetailed={() => setDetailed(true)} />;
+  return <TdsDetailedModal {...props} />;
 }
 
 function TdsDetailedModal({
   invoice, initial, defaultRate = 10, sections = DEFAULT_SECTIONS, customerName, onClose, onSave, mode = "choose", onSaved, onSimple,
+  customerId,
 }: TdsModalProps & { onSimple?: () => void }) {
-  const [answer, setAnswer] = useState<Answer>(initial === null || initial?.base === "full" ? "none" : initial?.base === "part" ? "part" : "tds");
-  const deducted = answer === "tds";
-  const [rate, setRate] = useState<string>(String(sendsTds(initial) && initial.rate > 0 ? initial.rate : defaultRate));
-  const [base, setBase] = useState<TdsBase>(sendsTds(initial) ? initial.base : "taxable");
+  const [answer, setAnswer] = useState<Answer>(initial === null || initial?.base === "full" ? "none" : initial?.base === "part" || initial?.partial ? "part" : initial?.tdsIn ? "received" : "tds");
+  // Partially Paid (16 Dec 2026): the TDS is recorded with the first payment —
+  // the customer deducts it on the whole invoice when it books it (194J / 194C:
+  // at credit or payment, whichever is earlier). Off when TDS is already booked.
+  const tdsAlready = Number(invoice.tds_deducted || 0) > 0;
+  const [partTds, setPartTds] = useState<boolean>(!tdsAlready && initial?.base !== "part");
+  const deducted = answer === "tds" || answer === "received";
+  const gotTds = answer === "received";
+  // "TDS received" (16 Dec 2026): where the Form 16A goes in Received TDS.
+  const todayIso = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const [tdsSrc, setTdsSrc] = useState<"new" | "existing">(initial?.tdsIn?.id ? "existing" : "new");
+  const [tdsExisting, setTdsExisting] = useState<number | null>(initial?.tdsIn?.id ?? null);
+  const [tdsDate, setTdsDate] = useState<string>(initial?.tdsIn?.date || todayIso);
+  const [tdsCert, setTdsCert] = useState<string>(initial?.tdsIn?.certificate || "");
+  const [tdsQuarterText, setTdsQuarterText] = useState<string>(initial?.tdsIn?.quarter || "");
+  const [tdsRef, setTdsRef] = useState<string>(initial?.tdsIn?.reference || "");
+  const [tdsAmtText, setTdsAmtText] = useState<string>(initial?.exact ? String(initial.amount) : "");
+  const [tdsList, setTdsList] = useState<TdsReceiptOption[] | null>(null);
+  useEffect(() => {
+    if (!gotTds || !customerId || tdsList !== null) return;
+    let live = true;
+    crmGet<TdsReceiptOption[]>(`/api/tds-receipts?customer_id=${customerId}&limit=100`)
+      .then((r) => { if (live) setTdsList((r.data || []).filter((t) => Number(t.unallocated_amount) > 0.004)); })
+      .catch(() => { if (live) setTdsList([]); });
+    return () => { live = false; };
+  }, [gotTds, customerId, tdsList]);
+  const [rate, setRate] = useState<string>(initial?.base === "part" ? "0" : String(sendsTds(initial) && initial.rate > 0 ? initial.rate : defaultRate));
+  // 16 Dec 2026 (user rule, CBDT circular 23/2017): TDS is always worked out on
+  // the Basic Amount — never on the invoice total (GST is shown separately) and
+  // never as "whatever is left after the cash" (that is a part payment, not TDS).
+  // The Invoice total / Amount received choices are gone from this dialog.
+  const base = "taxable" as TdsBase;
   const [section, setSection] = useState<string>(initial?.section ?? (sections.find((s) => s.rate === (initial?.rate ?? defaultRate))?.section || ""));
-  const [receivedText, setReceivedText] = useState<string>(initial?.base === "received" && initial.received != null ? String(initial.received) : "");
-  const [partText, setPartText] = useState<string>(initial?.base === "part" && initial.received != null ? String(initial.received) : "");
-  const [bigTdsOk, setBigTdsOk] = useState(false);
+  const receivedText = "";
+  const [partText, setPartText] = useState<string>((initial?.base === "part" || initial?.partial) && initial.received != null ? String(initial.received) : "");
+  const bigTdsOk = false;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const byReceived = base === "received";
   const r = Number(rate);
-  const rateOk = deducted && !byReceived ? r > 0 && r <= MAX_TDS_RATE : true;
+  // 0 % = the customer deducts no TDS (16 Dec 2026, user ask).
+  const zeroTds = rate.trim() !== "" && Number(rate) === 0;
+  const partWithTds = answer === "part" && !tdsAlready && partTds && !zeroTds;
+  const rateOk = (deducted && !byReceived) || partWithTds ? r > 0 && r <= MAX_TDS_RATE : true;
   const typedReceived = receivedText.trim() === "" ? null : Number(receivedText.replace(/[₹,\s]/g, ""));
   const typedPart = partText.trim() === "" ? null : Number(partText.replace(/[₹,\s]/g, ""));
   const split = useMemo(() => receivedSplit(invoice, typedReceived), [invoice, typedReceived]);
-  const part = useMemo(() => partPayment(invoice, typedPart), [invoice, typedPart]);
+  // The TDS recorded with a Partially Paid payment, and the invoice as it reads
+  // once that TDS is booked (the server books TDS first, then the cash).
+  const partTdsAmt = partWithTds && rateOk ? computeTds(invoice, r, "taxable").amount : 0;
+  const partInv = useMemo<TdsInvoice>(() => partTdsAmt > 0
+    ? { ...invoice, tds_deducted: round2(Number(invoice.tds_deducted || 0) + partTdsAmt), balance_amount: round2(Number(invoice.balance_amount || 0) - partTdsAmt) }
+    : invoice, [invoice, partTdsAmt]);
+  const cashDue = round2(Number(partInv.balance_amount) || 0);
+  const part = useMemo(() => partPayment(partInv, typedPart), [partInv, typedPart]);
   const byRate = useMemo(
     () => computeTds(invoice, deducted && rateOk && !byReceived ? r : 0, byReceived ? "taxable" : base),
     [invoice, deducted, rateOk, r, base, byReceived]);
-  const amount = byReceived ? split.amount : byRate.amount;
+  const typedTds = gotTds && tdsAmtText.trim() !== "" ? Number(tdsAmtText.replace(/[₹,\s]/g, "")) : null;
+  const exactTds = typedTds != null && Number.isFinite(typedTds) && typedTds > 0 && Math.abs(typedTds - byRate.amount) > 0.004;
+  const amount = byReceived ? split.amount : exactTds ? round2(typedTds as number) : byRate.amount;
+  const pickedTr = tdsSrc === "existing" ? (tdsList || []).find((t) => t.id === tdsExisting) || null : null;
+  const tdsInProblem = !gotTds ? ""
+    : typedTds != null && !(typedTds > 0) ? "Type the TDS the customer deducted"
+    : tdsSrc === "new" ? (!tdsDate ? "Pick the date the Form 16A / 26AS shows the TDS" : "")
+    : !pickedTr ? "Pick the Received TDS entry"
+    : Number(pickedTr.unallocated_amount) + 0.004 < amount ? `Received TDS #${pickedTr.id} has only ${inr(pickedTr.unallocated_amount)} left — the TDS here is ${inr(amount)}` : "";
   const baseAmount = byReceived ? (split.received ?? 0) : byRate.baseAmount;
   const balance = Number(invoice.balance_amount || 0);
   const tooMuch = deducted && !byReceived && amount > balance + 0.001;
@@ -335,22 +451,28 @@ function TdsDetailedModal({
     : deducted && byReceived ? (split.received ?? 0) : netDue(balance, deducted ? amount : 0);
   const gst = round2(Number(invoice.tax_amount || 0));
   const problem = answer === "none" ? ""
-    : answer === "part" ? part.problem
+    : answer === "part" ? (partWithTds && !rateOk ? `Enter a TDS rate between 0 and ${MAX_TDS_RATE} %`
+      : partTdsAmt > balance + 0.001 ? `TDS is more than the open balance ${inr(balance)}`
+      : partWithTds && part.problem.startsWith("That pays") ? `That pays everything left after TDS (${inr(cashDue)}) — choose "Paid Amount (TDS pending)" or "TDS received"`
+      : part.problem)
     : byReceived ? (split.problem || (highTds && !bigTdsOk ? `TDS of ${split.pct}% is unusually high — record a part payment, or tick that it really is TDS` : ""))
-    : !rateOk ? `Enter a TDS rate between 0 and ${MAX_TDS_RATE} %` : tooMuch ? `TDS is more than the open balance ${inr(balance)}` : "";
+    : zeroTds ? `0% means no TDS — press "0% · No TDS" to map the full balance`
+    : !rateOk && !exactTds ? `Enter a TDS rate between 0 and ${MAX_TDS_RATE} %` : tooMuch ? `TDS is more than the open balance ${inr(balance)}` : tdsInProblem;
 
-  const toPart = () => {
-    setPartText(receivedText);
-    setAnswer("part");
-  };
 
   const save = async () => {
     if (problem) return;
     const choice: TdsChoice | null = answer === "none" ? null
-      : answer === "part" ? { rate: 0, base: "part", section: null, amount: 0, baseAmount: 0, received: part.received }
+      : answer === "part" ? (partWithTds
+        ? { rate: r, base: "taxable", section: section || null, amount: partTdsAmt, baseAmount: round2(Number(invoice.sub_total) || 0), received: part.received, partial: true }
+        : { rate: 0, base: "part", section: null, amount: 0, baseAmount: 0, received: part.received })
       : byReceived
         ? { rate: split.pct ?? 0, base: "received", section: section || null, amount, baseAmount, received: split.received }
-        : { rate: r, base, section: section || null, amount, baseAmount };
+        : { rate: r, base, section: section || null, amount, baseAmount,
+            ...(exactTds ? { exact: true } : {}),
+            ...(gotTds ? { tdsIn: tdsSrc === "existing" && pickedTr
+              ? { id: pickedTr.id, label: pickedTr.certificate_number || `#${pickedTr.id}` }
+              : { date: tdsDate, certificate: tdsCert.trim(), quarter: (tdsQuarterText.trim() || fyQuarter(tdsDate)), reference: tdsRef.trim() } } : {}) };
     if (mode === "choose") { onSave?.(choice); return; }
     if (!choice || !sendsTds(choice)) { onClose(); return; }
     setBusy(true);
@@ -368,28 +490,36 @@ function TdsDetailedModal({
   const num = invoice.invoice_number || `#${invoice.id}`;
   const who = customerName || "the customer";
   const label = mode === "record" ? (deducted ? `Record TDS ${inr(amount)}` : "Close")
-    : answer === "part" ? `Use · map ${inr(net)} now`
-    : deducted ? `Use · receive ${inr(net)}` : "No TDS — receive in full";
+    : answer === "part" ? `Map ${inr(net)} from the bank · rest stays due`
+    : gotTds ? `Map ${inr(net)} from the bank · TDS ${inr(amount)} received`
+    : deducted ? `Map ${inr(net)} from the bank` : "No TDS — receive in full";
+  const tdsApart = mode === "choose" && !problem && gotTds
+    ? `TDS ${inr(amount)} goes into Received TDS${tdsSrc === "existing" && pickedTr ? ` (#${pickedTr.id})` : " as a new Form 16A entry"} and is marked received on the invoice — not taken from this received amount.`
+    : mode === "choose" && !problem && ((deducted && amount > 0) || partTdsAmt > 0)
+    ? `TDS ${inr(deducted ? amount : partTdsAmt)} is recorded on the invoice — not taken from this received amount. Map it later in Received TDS.` : "";
   return (
     <Modal title={`TDS on ${num}`} onClose={onClose} xl
-      hero={<DialogHero tone={answer === "part" ? "sky" : "amber"} icon={answer === "part" ? Split : Percent}
-        eyebrow={answer === "part" ? "Part payment" : "Tax deducted at source"}
-        title={answer === "part" ? <>{who} paid part of {num} now</> : <>Did {who} deduct TDS on {num}?</>}
+      hero={<DialogHero tone={answer === "part" ? "sky" : gotTds ? "emerald" : "amber"} icon={answer === "part" ? Split : gotTds ? FileCheck2 : Percent}
+        eyebrow={answer === "part" ? "Partially paid" : gotTds ? "TDS received · Form 16A in hand" : "Tax deducted at source"}
+        title={answer === "part" ? <>{who} paid part of {num} now</> : gotTds ? <>{who} paid {num} less TDS — and the TDS is already in</> : <>Did {who} deduct TDS on {num}?</>}
         subtitle={answer === "part"
-          ? "The amount paid now is mapped as cash and the invoice reads Partially paid. The rest stays due — when it arrives, map it here again and say whether TDS was taken off."
+          ? (partWithTds
+            ? "The customer deducts TDS on the whole invoice when it books it, so the TDS is recorded now and the cash due is Basic + GST − TDS. What was paid now is mapped as cash; the rest stays due and the invoice reads Partially paid."
+            : "What was paid now is mapped as cash and the invoice reads Partially paid. The rest stays due — map it here again when it arrives.")
+          : gotTds ? "The bank pays the invoice less TDS; the TDS itself is already shown on the Form 16A / 26AS. It is recorded in Received TDS and marked received on this invoice now — nothing stays pending."
           : "Customers usually pay the invoice less TDS and deposit the TDS with the government. We count it as settled and follow it as pending from client until the Form 16A comes in."}
         flow={answer === "part"
-          ? { steps: ["Invoice", "Part paid now", "Rest due", "Rest paid (less TDS)"], current: 1 }
-          : { steps: ["Invoice", "Customer deducts TDS", "Pays the net amount", "Form 16A received"], current: deducted ? 2 : 1 }}
+          ? { steps: partWithTds ? ["Invoice", "TDS recorded", "Part paid now", "Rest paid → Paid"] : ["Invoice", "Part paid now", "Rest due", "Rest paid → Paid"], current: partWithTds ? 2 : 1 }
+          : { steps: ["Invoice", "Customer deducts TDS", "Pays the net amount", "Form 16A received"], current: gotTds ? 3 : deducted ? 2 : 1 }}
         chips={invoice.employee_name || invoice.month_label ? (
           <span className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold">
             {[invoice.employee_name, invoice.month_label].filter(Boolean).join(" · ")}
           </span>
         ) : undefined} />}
-      footer={<DialogActions tone={answer === "part" ? "sky" : "amber"} icon={Receipt}
+      footer={<DialogActions tone={answer === "part" ? "sky" : gotTds ? "emerald" : "amber"} icon={Receipt}
         label={label}
         busy={busy} disabled={!!problem} onCancel={onClose} onConfirm={() => void save()}
-        hint={problem ? <span className="text-warning">{problem}</span> : "Ctrl + Enter to confirm"} />}
+        hint={problem ? <span className="text-warning">{problem}</span> : tdsApart ? <span className={gotTds ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}>{tdsApart}</span> : "Ctrl + Enter to confirm"} />}
     >
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
         <div className="space-y-4">
@@ -400,120 +530,119 @@ function TdsDetailedModal({
             </button>
           )}
           <DialogSection n={1} title="What did the customer pay?" tone={answer === "part" ? "sky" : "amber"} done>
-            <div className={`grid gap-2 ${mode === "choose" ? "sm:grid-cols-3" : "sm:grid-cols-2"}`} role="radiogroup" aria-label="What did the customer pay">
-              <button type="button" role="radio" aria-checked={deducted} className={choiceCls(deducted)} onClick={() => setAnswer("tds")}>
-                <span className="block font-semibold text-primary">Yes — the customer deducted TDS</span>
-                <span className="block text-xs text-muted">They paid the balance less TDS</span>
-              </button>
-              <button type="button" role="radio" aria-checked={answer === "none"} className={choiceCls(answer === "none")} onClick={() => setAnswer("none")}>
-                <span className="block font-semibold text-primary">No TDS</span>
-                <span className="block text-xs text-muted">They pay the full balance</span>
-              </button>
+            <div className={`grid gap-3 ${mode === "choose" ? "sm:grid-cols-3" : ""}`} role="radiogroup" aria-label="What did the customer pay">
+              <ChoiceCard on={answer === "tds"} onClick={() => setAnswer("tds")} icon={Percent} tone="amber"
+                title="Paid Amount (TDS pending)" tag="Form 16A awaited"
+                sub={<>Full bill paid less TDS; the Form 16A has not come yet — the TDS is followed as <b className="font-semibold">pending from client</b>.</>} />
               {mode === "choose" && (
-                <button type="button" role="radio" aria-checked={answer === "part"} className={choiceCls(answer === "part")} onClick={() => setAnswer("part")}>
-                  <span className="block font-semibold text-primary">Part payment <span className="text-[11px] font-normal text-sky-700 dark:text-sky-300">· rest later</span></span>
-                  <span className="block text-xs text-muted">Paid only part now — the rest stays due</span>
-                </button>
+                <ChoiceCard on={gotTds} onClick={() => setAnswer("received")} icon={FileCheck2} tone="emerald"
+                  title="TDS received" tag="Form 16A in hand"
+                  sub={<>Full bill paid less TDS and the TDS already shows on the Form 16A / 26AS — it goes into <b className="font-semibold">Received TDS</b> now.</>} />
+              )}
+              {mode === "choose" && (
+                <ChoiceCard on={answer === "part"} onClick={() => setAnswer("part")} icon={Split} tone="sky"
+                  title="Partially Paid" tag="rest later"
+                  sub={<>Only part of Basic + GST − TDS came now — the TDS is recorded, the invoice reads <b className="font-semibold">Partially paid</b> and the rest stays due.</>} />
               )}
             </div>
+            {answer === "none" ? (
+              <div className="mt-3 flex flex-wrap items-center gap-2 rounded-control border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-100">
+                <Banknote size={15} aria-hidden className="text-emerald-600" />
+                <span><b>No TDS</b> — {mode === "choose" ? <>the full balance <b className="tabular-nums">{inr(balance)}</b> is expected in the bank.</> : "nothing is recorded."}</span>
+                <button type="button" onClick={() => setAnswer("tds")}
+                  className="ml-auto inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline dark:text-emerald-300">
+                  <Undo2 size={12} aria-hidden /> Undo
+                </button>
+              </div>
+            ) : (
+              <button type="button" onClick={() => setAnswer("none")}
+                className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-muted hover:text-emerald-700 hover:underline dark:hover:text-emerald-300">
+                <Banknote size={13} aria-hidden /> Customer paid the full balance with no TDS? <span className="font-semibold">Map without TDS</span>
+              </button>
+            )}
           </DialogSection>
 
           {answer === "part" && (
-            <DialogSection n={2} title="How much was paid now" tone="sky" done={!part.problem}
-              hint="Type exactly what hit the bank for this invoice. We split it into GST and value before GST from the invoice itself.">
+            <>
+            <DialogSection n={2} title="TDS on this invoice" tone="sky" done={!partWithTds || rateOk}
+              hint="The customer deducts TDS on the whole invoice's Basic Amount when it books the invoice (194J / 194C — at credit or payment, whichever is earlier). It is recorded now, once, and followed as pending from client until the Form 16A.">
+              {tdsAlready ? (
+                <p className="rounded-control bg-surface-2 px-3 py-2 text-xs text-secondary">
+                  TDS <b className="text-primary">{inr(Number(invoice.tds_deducted))}</b> is already recorded on {num} — this payment is cash only.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="TDS on this invoice">
+                    {sections.map((sec) => (
+                      <button key={`${sec.section}-${sec.rate}`} type="button" title={sec.label}
+                        className={pill(partTds && Number(rate) === sec.rate && section === sec.section)}
+                        onClick={() => { setPartTds(true); setRate(String(sec.rate)); setSection(sec.section); }}>
+                        {sec.rate}% · {sec.section}
+                      </button>
+                    ))}
+                    <button type="button" className={pill(!partTds || zeroTds)} title="This customer deducts no TDS"
+                      onClick={() => { setPartTds(true); setRate("0"); setSection(""); }}>0% · No TDS</button>
+                  </div>
+                  {(
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-semibold text-secondary">TDS rate on the Basic Amount (%) * <span className="font-normal text-muted">0 = no TDS</span></span>
+                        <input type="number" min={0} max={30} step="0.01" className={`${inputCls} font-bold tabular-nums`}
+                          value={rate} onChange={(e) => setRate(e.target.value)} aria-label="TDS rate percent" />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-semibold text-secondary">Section (optional)</span>
+                        <input className={`${inputCls} font-mono uppercase`} value={section} maxLength={16}
+                          placeholder="194J / 194C" onChange={(e) => setSection(e.target.value.toUpperCase())} />
+                      </label>
+                    </div>
+                  )}
+                  <div className="rounded-control border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900 tabular-nums dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-100">
+                    {Number(invoice.paid_amount || 0) > 0 ? <>Open balance {inr(balance)}</> : <>Basic {inr(invoice.sub_total)} + GST {inr(gst)}</>}
+                    {partTdsAmt > 0 && <> − TDS {r}% {inr(partTdsAmt)}</>}
+                    {" "}= <b>{inr(cashDue)}</b> to receive in cash
+                  </div>
+                </div>
+              )}
+            </DialogSection>
+            <DialogSection n={3} title="How much was paid now" tone="sky" done={!part.problem}
+              hint="Type exactly what hit the bank for this invoice. It is split into GST and Basic Amount from the invoice itself.">
               <div className="space-y-3">
                 <label className="block">
                   <span className="mb-1 block text-xs font-semibold text-secondary">Paid now by {who} for {num} (₹) *</span>
                   <input type="text" inputMode="decimal" autoComplete="off" className={`${inputCls} text-lg font-bold tabular-nums`}
-                    value={partText} placeholder={`less than ${inr(balance)}`}
+                    value={partText} placeholder={`less than ${inr(cashDue)}`}
                     onChange={(e) => setPartText(e.target.value)} aria-label="Amount paid now for this invoice" />
                 </label>
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="Fill the amount paid now">
-                  {part.openGst > 0 && part.openGst < balance - 1 && (
+                  {part.openGst > 0 && part.openGst < cashDue - 1 && (
                     <button type="button" className={pill(typedPart != null && Math.abs(typedPart - part.openGst) < 0.005)}
                       onClick={() => setPartText(part.openGst.toFixed(2))}>
                       {inr(part.openGst)} <span className="font-normal opacity-80">(just the GST)</span>
                     </button>
                   )}
-                  {balance > 2 && (
-                    <button type="button" className={pill(typedPart != null && Math.abs(typedPart - round2(balance / 2)) < 0.005)}
-                      onClick={() => setPartText(round2(balance / 2).toFixed(2))}>
-                      {inr(round2(balance / 2))} <span className="font-normal opacity-80">(half)</span>
+                  {cashDue > 2 && (
+                    <button type="button" className={pill(typedPart != null && Math.abs(typedPart - round2(cashDue / 2)) < 0.005)}
+                      onClick={() => setPartText(round2(cashDue / 2).toFixed(2))}>
+                      {inr(round2(cashDue / 2))} <span className="font-normal opacity-80">(half)</span>
                     </button>
                   )}
                 </div>
-                {part.received != null && !part.problem && <PartSplitTable part={part} invoice={invoice} />}
+                {part.received != null && !part.problem && <PartSplitTable part={part} invoice={invoice} tdsNow={partTdsAmt} />}
               </div>
             </DialogSection>
+            </>
           )}
 
           {deducted && (
-            <DialogSection n={2} title="How the TDS is worked out" tone="amber" done={!problem}
-              hint="TDS is normally on the value before GST. If you know what the customer actually paid, type it instead — the rest is the TDS.">
+            <DialogSection n={2} title="TDS on the Basic Amount" tone="amber" done={!problem}
+              hint="TDS is always worked out on the Basic Amount — GST is shown separately on the invoice, so it is not part of the TDS base (CBDT circular 23/2017).">
               <div className="space-y-3">
-                <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="TDS worked out on">
-                  <button type="button" role="radio" aria-checked={base === "taxable"} className={choiceCls(base === "taxable")} onClick={() => setBase("taxable")}>
-                    <span className="block font-semibold text-primary">Value before GST <span className="text-[11px] font-normal text-emerald-700 dark:text-emerald-300">· usual</span></span>
-                    <span className="block text-xs text-muted tabular-nums">{inr(invoice.sub_total)} × rate</span>
-                  </button>
-                  <button type="button" role="radio" aria-checked={base === "total"} className={choiceCls(base === "total")} onClick={() => setBase("total")}>
-                    <span className="block font-semibold text-primary">Invoice total (incl. GST)</span>
-                    <span className="block text-xs text-muted tabular-nums">{inr(invoice.grand_total)} × rate</span>
-                  </button>
-                  <button type="button" role="radio" aria-checked={byReceived} className={choiceCls(byReceived)} onClick={() => setBase("received")}>
-                    <span className="block font-semibold text-primary">Amount received <span className="text-[11px] font-normal text-sky-700 dark:text-sky-300">· you type it</span></span>
-                    <span className="block text-xs text-muted">What hit the bank for this invoice; the rest is TDS</span>
-                  </button>
+                <div className="rounded-control border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 tabular-nums dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+                  TDS = Basic {inr(invoice.sub_total)} × {rateOk ? `${r}%` : "rate"}{rateOk && <> = <b>{inr(amount)}</b></>}
+                  {" "}· cash to receive = {Number(invoice.paid_amount || 0) > 0 ? <>open balance {inr(balance)}</> : <>Basic {inr(invoice.sub_total)} + GST {inr(gst)}</>} − TDS = <b>{inr(net)}</b>
+                  <span className="mt-0.5 block text-[11px] opacity-80">Customer paying only part of this now? Choose <b>Partially Paid</b> above — the TDS is recorded and the rest stays due.</span>
                 </div>
-
-                {byReceived ? (
-                  <div className="space-y-2">
-                    <label className="block">
-                      <span className="mb-1 block text-xs font-semibold text-secondary">Amount received from {who} for {num} (₹) *</span>
-                      <input type="text" inputMode="decimal" autoComplete="off" className={`${inputCls} text-lg font-bold tabular-nums`}
-                        value={receivedText} placeholder={`less than ${inr(balance)}`}
-                        onChange={(e) => { setReceivedText(e.target.value); setBigTdsOk(false); }} aria-label="Amount received for this invoice" />
-                    </label>
-                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Fill the amount received">
-                      {[10, 2].map((p) => {
-                        const v = round2(balance - round2((Number(invoice.sub_total || 0) * p) / 100));
-                        return v > 0 ? (
-                          <button key={p} type="button" className={pill(typedReceived != null && Math.abs(typedReceived - v) < 0.005)}
-                            onClick={() => setReceivedText(v.toFixed(2))}>
-                            {inr(v)} <span className="font-normal opacity-80">({p}% withheld)</span>
-                          </button>
-                        ) : null;
-                      })}
-                    </div>
-                    {split.received != null && !split.problem && (
-                      <p className="rounded-control bg-surface-2 px-3 py-2 text-xs text-secondary">
-                        Open balance {inr(balance)} − received {inr(split.received)} = <b className="text-amber-700 dark:text-amber-300">TDS {inr(split.amount)}</b>
-                        {split.pct != null && <> · that is <b>{split.pct}%</b> of the value before GST</>}.
-                        {" "}{inr(split.received)} is mapped to this invoice as cash.
-                      </p>
-                    )}
-                    {highTds && (
-                      <div className="rounded-control border border-rose-300 bg-rose-50 px-3 py-2.5 text-xs text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-100">
-                        <p className="font-semibold">This looks like a part payment, not TDS.</p>
-                        <p className="mt-0.5">
-                          TDS is normally 1–10% of the value before GST; this would book <b>{split.pct}%</b> ({inr(split.amount)}) as TDS
-                          and close the invoice. If {who} will pay the rest later, record it as a part payment — the rest stays due.
-                        </p>
-                        <div className="mt-2 flex flex-wrap items-center gap-3">
-                          <button type="button" onClick={toPart}
-                            className="inline-flex h-8 items-center gap-1.5 rounded-control bg-sky-600 px-3 font-semibold text-[#fff] hover:bg-sky-700">
-                            <Split size={13} aria-hidden /> Record {inr(split.received ?? 0)} as a part payment
-                          </button>
-                          <label className="inline-flex items-center gap-1.5">
-                            <input type="checkbox" checked={bigTdsOk} onChange={(e) => setBigTdsOk(e.target.checked)} />
-                            It really is TDS — save it anyway
-                          </label>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                <>
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="Common TDS rates">
                   {sections.map((s) => (
                     <button key={`${s.section}-${s.rate}`} type="button" title={s.label}
@@ -522,6 +651,8 @@ function TdsDetailedModal({
                       {s.rate}% · {s.section}
                     </button>
                   ))}
+                  <button type="button" className={pill(false)} title="This customer deducts no TDS — map the full balance"
+                    onClick={() => setAnswer("none")}>0% · No TDS</button>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block">
@@ -535,7 +666,89 @@ function TdsDetailedModal({
                       placeholder="194J / 194C" onChange={(e) => setSection(e.target.value.toUpperCase())} />
                   </label>
                 </div>
-                </>
+                {gotTds && (
+                  <label className="block">
+                    <span className="mb-1 block text-xs font-semibold text-secondary">
+                      TDS the customer actually deducted (₹) <span className="font-normal text-muted">— as on the Form 16A; leave blank to use {rateOk ? `${r}%` : "the rate"} = {inr(byRate.amount)}</span>
+                    </span>
+                    <input inputMode="decimal" className={`${inputCls} text-lg font-bold tabular-nums`} value={tdsAmtText}
+                      placeholder={byRate.amount ? String(byRate.amount) : "0.00"} aria-label="TDS amount"
+                      onChange={(e) => setTdsAmtText(e.target.value)} />
+                    {exactTds && (
+                      <span className="mt-1 block text-[11px] text-emerald-700 dark:text-emerald-300 tabular-nums">
+                        {amount > byRate.amount ? `${inr(round2(amount - byRate.amount))} more` : `${inr(round2(byRate.amount - amount))} less`} than {rateOk ? `${r}%` : "the rate"} of the Basic Amount — the Form 16A figure is used.
+                      </span>
+                    )}
+                  </label>
+                )}
+              </div>
+            </DialogSection>
+          )}
+
+          {gotTds && (
+            <DialogSection n={3} title="Where the received TDS goes" tone="emerald" done={!tdsInProblem}
+              hint="The TDS is recorded in Received TDS and marked received on this invoice now — it never comes out of the bank amount.">
+              <div className="space-y-3">
+                <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Received TDS entry">
+                  <ChoiceCard compact on={tdsSrc === "new"} onClick={() => setTdsSrc("new")} icon={FileCheck2} tone="emerald"
+                    title="Record the Form 16A now" tag="new entry"
+                    sub="Adds a Received TDS entry for this TDS and maps it to the invoice." />
+                  <ChoiceCard compact on={tdsSrc === "existing"} onClick={() => setTdsSrc("existing")} icon={BadgeCheck} tone="emerald"
+                    title="Already in Received TDS" tag="map it"
+                    sub="The Form 16A was recorded before — take this TDS from that entry." />
+                </div>
+                {tdsSrc === "new" ? (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-semibold text-secondary">Date on the Form 16A / 26AS *</span>
+                      <input type="date" className={inputCls} value={tdsDate} max={todayIso}
+                        onChange={(e) => setTdsDate(e.target.value)} />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-semibold text-secondary">Form 16A certificate no.</span>
+                      <input className={`${inputCls} font-mono`} value={tdsCert} maxLength={64} placeholder="e.g. ABCDE1234F"
+                        onChange={(e) => setTdsCert(e.target.value)} />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-semibold text-secondary">Quarter</span>
+                      <input className={inputCls} value={tdsQuarterText} maxLength={16} placeholder={fyQuarter(tdsDate) || "Q3 FY26-27"}
+                        onChange={(e) => setTdsQuarterText(e.target.value)} />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-semibold text-secondary">Reference (challan / 26AS line)</span>
+                      <input className={inputCls} value={tdsRef} maxLength={128}
+                        onChange={(e) => setTdsRef(e.target.value)} />
+                    </label>
+                  </div>
+                ) : !customerId ? (
+                  <p className="text-xs text-warning">Pick the customer first.</p>
+                ) : tdsList === null ? (
+                  <p className="text-xs text-muted">Loading this customer's Received TDS…</p>
+                ) : tdsList.length === 0 ? (
+                  <p className="rounded-control border border-dashed border-subtle px-3 py-2 text-xs text-muted">
+                    No Received TDS with money left for {who}. Choose <b>Record the Form 16A now</b>.
+                  </p>
+                ) : (
+                  <div className="max-h-56 space-y-1.5 overflow-y-auto" role="radiogroup" aria-label="Pick a Received TDS entry">
+                    {tdsList.map((t) => {
+                      const on = tdsExisting === t.id;
+                      const short = Number(t.unallocated_amount) + 0.004 < amount;
+                      return (
+                        <button key={t.id} type="button" role="radio" aria-checked={on} onClick={() => setTdsExisting(t.id)}
+                          className={`flex w-full items-center gap-3 rounded-control border px-3 py-2 text-left text-xs transition ${on ? "border-emerald-400 bg-emerald-50 ring-2 ring-emerald-300/70 dark:bg-emerald-950/30" : "border-subtle bg-surface-1 hover:border-emerald-300"}`}>
+                          <span className={`grid h-4 w-4 shrink-0 place-items-center rounded-full border ${on ? "border-emerald-500 bg-emerald-500 text-[#fff]" : "border-subtle"}`}>{on && <Check size={10} />}</span>
+                          <span className="min-w-0 flex-1">
+                            <b className="text-primary">#{t.id}{t.certificate_number ? ` · ${t.certificate_number}` : ""}</b>
+                            <span className="block text-muted">{[t.received_date, t.quarter, t.section].filter(Boolean).join(" · ")}</span>
+                          </span>
+                          <span className="text-right tabular-nums">
+                            <b className={short ? "text-warning" : "text-emerald-700 dark:text-emerald-300"}>{inr(t.unallocated_amount)}</b>
+                            <span className="block text-muted">left of {inr(t.amount)}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             </DialogSection>
@@ -543,17 +756,23 @@ function TdsDetailedModal({
 
           {mode === "choose" && (
             <WhatHappens tone={answer === "part" ? "sky" : "amber"} items={answer === "part" ? [
-              { icon: Landmark, text: <>Exactly <b>{inr(part.received ?? 0)}</b> of this received amount is mapped to {num} as cash — no TDS is booked now.</> },
-              { icon: Receipt, text: <>{num} reads <b>Partially paid</b>; <b>{inr(part.after)}</b> stays due.</> },
-              { icon: Split, text: <>The payment counts as GST {inr(part.gstNow)} + value before GST {inr(part.baseNow)} — the dashboards' Received / Due (Ex. Tax) follow it.</> },
-              { icon: Hourglass, text: <>When the rest arrives, map it to {num} and say whether TDS was taken off{part.next[0] ? <> — at 10% expect about <b>{inr(part.next[0].cash)}</b></> : null}.</> },
+              ...(partTdsAmt > 0 ? [{ icon: Percent, text: <>TDS <b>{inr(partTdsAmt)}</b> ({r}% of the Basic Amount) is recorded on {num} as <b>Pending from client</b> — not taken from this received amount; map it in <b>Received TDS</b> when the Form 16A comes.</> }] : []),
+              { icon: Landmark, text: <>Exactly <b>{inr(part.received ?? 0)}</b> of this received amount is mapped to {num} as cash.</> },
+              { icon: Receipt, text: <>{num} reads <b>Partially paid</b>; <b>{inr(part.after)}</b> stays due in cash — when it arrives, map it here and {num} reads <b>Paid</b>.</> },
+              { icon: Split, text: <>The payment counts as GST {inr(part.gstNow)} + Basic Amount {inr(part.baseNow)} — the dashboards' Received / Due (Ex. Tax) follow it.</> },
+              ...(partTdsAmt > 0 || tdsAlready ? [] : [{ icon: Hourglass, text: <>No TDS recorded{part.next[0] ? <> — if the customer later takes 10% off, expect about <b>{inr(part.next[0].cash)}</b></> : null}.</> }]),
+            ] : gotTds ? [
+              { icon: Landmark, text: <>Only <b>{inr(net)}</b> is taken from this received amount (bank) and mapped to {num} as cash.</> },
+              { icon: FileCheck2, text: <>TDS <b>{inr(amount)}</b> goes into <b>Received TDS</b>{tdsSrc === "existing" && pickedTr ? <> from entry #{pickedTr.id}</> : <> as a new Form 16A entry{tdsCert.trim() ? ` (${tdsCert.trim()})` : ""}</>} and is marked <b>received</b> on {num} — nothing stays pending.</> },
+              { icon: Receipt, text: <>{num} reads <b>Paid</b>: bank {inr(net)} + TDS {inr(amount)} = {inr(balance)} — the TDS register shows it as Received (Form 16A).</> },
             ] : deducted ? [
               ...(byReceived && split.received != null && !split.problem
                 ? [{ icon: Landmark, text: <>Exactly <b>{inr(split.received)}</b> of this received amount is mapped to {num} — no more, no less.</> }]
                 : []),
-              { icon: Receipt, text: <>The invoice counts as settled by the cash <b>plus</b> the TDS.</> },
-              { icon: Hourglass, text: <>TDS {inr(amount)} shows as <b>Pending from client</b> on this invoice and in the TDS register.</> },
-              { icon: FileCheck2, text: "Mark it received when the Form 16A / 26AS shows it." },
+              { icon: Landmark, text: <>Only <b>{inr(net)}</b> is taken from this received amount (bank) and mapped to {num} as cash.</> },
+              { icon: Hourglass, text: <>TDS <b>{inr(amount)}</b> is <b>not</b> taken from the received amount — it is recorded on {num} as <b>Pending from client</b> (TDS register).</> },
+              { icon: FileCheck2, text: <>When the Form 16A / 26AS shows it, map it in <b>Received TDS</b> (sidebar, or the customer's Received TDS tab) — the TDS then reads Received.</> },
+              { icon: Receipt, text: <>{num} reads <b>Paid</b>: bank {inr(net)} + TDS {inr(amount)} = {inr(balance)}.</> },
             ] : [
               { icon: Receipt, text: "The full balance is expected in the bank." },
             ]} />
@@ -564,13 +783,22 @@ function TdsDetailedModal({
         <aside className="h-max space-y-3 rounded-card border border-subtle bg-surface-1 p-4 shadow-raised lg:sticky lg:top-0">
           <div className="text-[11px] font-bold uppercase tracking-wide text-muted">{num}</div>
           <dl className="space-y-1 text-sm">
-            <div className="flex justify-between"><dt className="text-muted">Value before GST</dt><dd className="tabular-nums text-primary">{inr(invoice.sub_total)}</dd></div>
+            <div className="flex justify-between"><dt className="text-muted">Basic Amount</dt><dd className="tabular-nums text-primary">{inr(invoice.sub_total)}</dd></div>
             <div className="flex justify-between"><dt className="text-muted">GST</dt><dd className="tabular-nums text-primary">{inr(gst)}</dd></div>
             <div className="flex justify-between border-t border-subtle pt-1"><dt className="font-semibold text-secondary">Invoice total</dt><dd className="font-semibold tabular-nums text-primary">{inr(invoice.grand_total)}</dd></div>
             {Number(invoice.paid_amount || 0) > 0 && (
               <div className="flex justify-between"><dt className="text-muted">Already received</dt><dd className="tabular-nums text-primary">− {inr(invoice.paid_amount)}</dd></div>
             )}
             <div className="flex justify-between"><dt className="text-muted">Open balance</dt><dd className="tabular-nums text-primary">{inr(balance)}</dd></div>
+            {partTdsAmt > 0 && (
+              <div className="flex justify-between text-amber-700 dark:text-amber-300">
+                <dt>TDS {r}%<span className="block text-[11px]">on {inr(invoice.sub_total)}</span></dt>
+                <dd className="font-semibold tabular-nums">− {inr(partTdsAmt)}</dd>
+              </div>
+            )}
+            {partTdsAmt > 0 && (
+              <div className="flex justify-between border-t border-subtle pt-1"><dt className="font-semibold text-secondary">Cash due</dt><dd className="font-semibold tabular-nums text-primary">{inr(cashDue)}</dd></div>
+            )}
             {deducted && (
               <div className="flex justify-between text-amber-700 dark:text-amber-300">
                 <dt>{byReceived
@@ -582,26 +810,42 @@ function TdsDetailedModal({
           </dl>
           <div className="rounded-control bg-emerald-50 p-3 dark:bg-emerald-950/30">
             <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
-              {answer === "part" ? "Mapped now" : "To receive from the customer"}
+              {answer === "part" ? "From the received amount (bank) — now" : deducted ? "From the received amount (bank)" : "To receive from the customer"}
             </div>
             <div className="text-2xl font-extrabold tabular-nums text-emerald-700 dark:text-emerald-300">{inr(net)}</div>
+            {deducted && !problem && (
+              <p className="mt-1 text-[11px] leading-snug tabular-nums text-emerald-800/80 dark:text-emerald-200/80">
+                {byReceived
+                  ? <>The amount you typed — mapped as cash</>
+                  : <>Open balance {inr(balance)} − TDS {inr(amount)}{Number(invoice.paid_amount || 0) > 0 ? "" : <> · i.e. Basic {inr(invoice.sub_total)} + GST {inr(gst)} − TDS</>}</>}
+              </p>
+            )}
           </div>
           {answer === "part" && (
             <div className="rounded-control bg-sky-50 p-3 dark:bg-sky-950/30">
-              <div className="text-[11px] font-bold uppercase tracking-wide text-sky-800 dark:text-sky-300">Still due — invoice reads Partially paid</div>
+              <div className="text-[11px] font-bold uppercase tracking-wide text-sky-800 dark:text-sky-300">Cash still due — invoice reads Partially paid</div>
               <div className="text-xl font-bold tabular-nums text-sky-700 dark:text-sky-300">{inr(part.after)}</div>
               {!part.problem && (
                 <p className="mt-0.5 text-[11px] text-sky-800/80 dark:text-sky-200/80">
-                  Value before GST {inr(part.due.base)} · GST {inr(part.due.gst)}
+                  Basic Amount {inr(part.due.base)} · GST {inr(part.due.gst)}
                 </p>
               )}
             </div>
           )}
-          {deducted && (
+          {gotTds && (
+            <div className="rounded-control bg-teal-50 p-3 dark:bg-teal-950/30">
+              <div className="text-[11px] font-bold uppercase tracking-wide text-teal-800 dark:text-teal-300">TDS received — into Received TDS</div>
+              <div className="text-xl font-bold tabular-nums text-teal-700 dark:text-teal-300">{inr(amount)}</div>
+              <p className="mt-0.5 text-[11px] leading-snug text-teal-800/80 dark:text-teal-200/80">
+                {tdsSrc === "existing" && pickedTr ? <>From Received TDS #{pickedTr.id} — {inr(round2(Number(pickedTr.unallocated_amount) - amount))} left on it after this.</> : <>A new Form 16A entry, marked received on the invoice — not taken from the bank amount.</>}
+              </p>
+            </div>
+          )}
+          {!gotTds && (deducted || partTdsAmt > 0) && (
             <div className="rounded-control bg-amber-50 p-3 dark:bg-amber-950/30">
-              <div className="text-[11px] font-bold uppercase tracking-wide text-amber-800 dark:text-amber-300">TDS pending from client</div>
-              <div className="text-xl font-bold tabular-nums text-amber-700 dark:text-amber-300">{inr(amount)}</div>
-              <p className="mt-0.5 text-[11px] text-amber-800/80 dark:text-amber-200/80">Kept separately until Form 16A.</p>
+              <div className="text-[11px] font-bold uppercase tracking-wide text-amber-800 dark:text-amber-300">TDS — not in the received amount</div>
+              <div className="text-xl font-bold tabular-nums text-amber-700 dark:text-amber-300">{inr(deducted ? amount : partTdsAmt)}</div>
+              <p className="mt-0.5 text-[11px] leading-snug text-amber-800/80 dark:text-amber-200/80">Pending from client on the invoice. Map it in <b>Received TDS</b> when the Form 16A / 26AS shows it.</p>
             </div>
           )}
         </aside>
@@ -630,9 +874,9 @@ export function startAmount(inv: TdsInvoice, initial: TdsChoice | null | undefin
  * TDS, or will it come later? A rest equal to a usual TDS rate is picked as TDS
  * by itself, anything else as "comes later".
  */
-function QuickPaymentModal({
+export function QuickPaymentModal({
   invoice, initial, sections = DEFAULT_SECTIONS, customerName, onClose, onSave, available, onDetailed,
-}: TdsModalProps & { onDetailed: () => void }) {
+}: TdsModalProps & { onDetailed?: () => void }) {
   const [text, setText] = useState(() => startAmount(invoice, initial, available).toFixed(2));
   const [restIs, setRestIs] = useState<RestIs>(
     initial?.base === "part" ? "later" : initial && sendsTds(initial) ? "tds" : "auto");
@@ -737,7 +981,7 @@ function QuickPaymentModal({
                   badge={read.tdsMatch != null ? `Matches ${read.tdsMatch}% TDS` : undefined}
                   body={!read.tdsAllowed
                     ? <>TDS is already booked on this invoice — the rest can only come later.</>
-                    : <>{who} kept it as TDS ({read.pct}% of the value before GST). The invoice reads <b>Paid</b>; TDS waits for Form 16A.</>} />
+                    : <>{who} kept it as TDS ({read.pct}% of the Basic Amount). The invoice reads <b>Paid</b>; TDS waits for Form 16A.</>} />
               </div>
               {highTds && (
                 <div className="mt-2.5 rounded-control border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-100">
@@ -771,8 +1015,8 @@ function QuickPaymentModal({
               </dl>
               {outcome !== "tds" && (
                 <p className="rounded-control bg-surface-2 px-2.5 py-2 text-[11px] text-secondary">
-                  This payment counts as GST {inr(split.gstNow)} + value before GST {inr(split.baseNow)}.
-                  {outcome === "later" && <> Still due: value before GST {inr(split.due.base)} · GST {inr(split.due.gst)}.</>}
+                  This payment counts as GST {inr(split.gstNow)} + Basic Amount {inr(split.baseNow)}.
+                  {outcome === "later" && <> Still due: Basic Amount {inr(split.due.base)} · GST {inr(split.due.gst)}.</>}
                 </p>
               )}
               {outcome === "later" && split.next.length > 0 && (
@@ -829,15 +1073,16 @@ function RestCard({ on, tone, icon: Icon, title, body, badge, onClick, disabled 
 }
 
 /** Where a part payment leaves the invoice: value before GST · GST · total. */
-function PartSplitTable({ part, invoice }: { part: ReturnType<typeof partPayment>; invoice: TdsInvoice }) {
+function PartSplitTable({ part, invoice, tdsNow = 0 }: { part: ReturnType<typeof partPayment>; invoice: TdsInvoice; tdsNow?: number }) {
   const sub = round2(Number(invoice.sub_total) || 0);
   const gst = round2(Number(invoice.tax_amount) || 0);
-  const earlier = part.earlier.total > 0 || part.tdsBooked > 0;
+  const tdsBefore = round2(part.tdsBooked - tdsNow);
+  const earlier = part.earlier.total > 0 || tdsBefore > 0;
   const HOW: Record<string, string> = {
-    gst_first: "It equals the GST still open, so it is counted as the GST — the value before GST stays due.",
-    pro_rata: "Counted in the invoice's own ratio of GST to value before GST.",
+    gst_first: "It equals the GST still open, so it is counted as the GST — the Basic Amount stays due.",
+    pro_rata: "Counted in the invoice's own ratio of GST to Basic Amount.",
     final: "It clears what is left, so it takes all the GST still open.",
-    no_gst: "The GST is already paid, so all of it is value before GST.",
+    no_gst: "The GST is already paid, so all of it is Basic Amount.",
   };
   const cell = "px-3 py-1.5 text-right tabular-nums";
   return (
@@ -845,22 +1090,27 @@ function PartSplitTable({ part, invoice }: { part: ReturnType<typeof partPayment
       <div className="overflow-hidden rounded-control border border-subtle">
         <table className="w-full text-xs">
           <thead className="bg-surface-2 text-[11px] uppercase tracking-wide text-muted">
-            <tr><th className="px-3 py-1.5 text-left font-bold"> </th><th className={`${cell} font-bold`}>Value before GST</th>
+            <tr><th className="px-3 py-1.5 text-left font-bold"> </th><th className={`${cell} font-bold`}>Basic Amount</th>
               <th className={`${cell} font-bold`}>GST</th><th className={`${cell} font-bold`}>Total</th></tr>
           </thead>
           <tbody className="divide-y divide-subtle">
             <tr><td className="px-3 py-1.5 text-secondary">Invoice</td><td className={cell}>{inr(sub)}</td><td className={cell}>{inr(gst)}</td>
               <td className={cell}>{inr(invoice.grand_total)}</td></tr>
             {earlier && (
-              <tr><td className="px-3 py-1.5 text-secondary">Paid earlier{part.tdsBooked > 0 ? " + TDS" : ""}</td>
-                <td className={cell}>{inr(round2(part.earlier.base + part.tdsBooked))}</td><td className={cell}>{inr(part.earlier.gst)}</td>
-                <td className={cell}>{inr(round2(part.earlier.total + part.tdsBooked))}</td></tr>
+              <tr><td className="px-3 py-1.5 text-secondary">Paid earlier{tdsBefore > 0 ? " + TDS" : ""}</td>
+                <td className={cell}>{inr(round2(part.earlier.base + tdsBefore))}</td><td className={cell}>{inr(part.earlier.gst)}</td>
+                <td className={cell}>{inr(round2(part.earlier.total + tdsBefore))}</td></tr>
+            )}
+            {tdsNow > 0 && (
+              <tr className="bg-amber-50/70 text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+                <td className="px-3 py-1.5">TDS recorded now <span className="text-[10px]">(pending from client)</span></td>
+                <td className={cell}>{inr(tdsNow)}</td><td className={cell}>—</td><td className={cell}>{inr(tdsNow)}</td></tr>
             )}
             <tr className="bg-emerald-50/70 font-semibold text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200">
               <td className="px-3 py-1.5">Paid now</td><td className={cell}>{inr(part.baseNow)}</td><td className={cell}>{inr(part.gstNow)}</td>
               <td className={cell}>{inr(part.received ?? 0)}</td></tr>
             <tr className="bg-sky-50/70 font-bold text-sky-900 dark:bg-sky-950/30 dark:text-sky-100">
-              <td className="px-3 py-1.5">Still due</td><td className={cell}>{inr(part.due.base)}</td><td className={cell}>{inr(part.due.gst)}</td>
+              <td className="px-3 py-1.5">Cash still due</td><td className={cell}>{inr(part.due.base)}</td><td className={cell}>{inr(part.due.gst)}</td>
               <td className={cell}>{inr(part.after)}</td></tr>
           </tbody>
         </table>
@@ -873,7 +1123,7 @@ function PartSplitTable({ part, invoice }: { part: ReturnType<typeof partPayment
         <div className="rounded-control bg-surface-2 px-3 py-2 text-xs text-secondary">
           <span className="font-semibold text-primary">When the rest comes:</span>{" "}
           {part.next.map((n, i) => (
-            <span key={n.rate}>{i > 0 && " · "}at {n.rate}% TDS ({inr(n.tds)} on the value before GST) expect <b className="text-primary">{inr(n.cash)}</b></span>
+            <span key={n.rate}>{i > 0 && " · "}at {n.rate}% TDS ({inr(n.tds)} on the Basic Amount) expect <b className="text-primary">{inr(n.cash)}</b></span>
           ))}
           {" "}· with no TDS, {inr(part.after)}.
         </div>

@@ -326,7 +326,7 @@ export function CeoInsightPage() {
     project_id: state.project ?? undefined, branch_id: state.branch ?? undefined, scope: state.scope || undefined,
     basis: state.basis || undefined,
   })}`;
-  const { data, loading, error, retry } = useDeskData<InsightPayload>(url, { live: 60_000 });
+  const { data, loading, error, retry } = useDeskData<InsightPayload>(url, { live: 60_000, watch: true });
 
   const look = TAB_LOOK[data?.tab ?? "finance"];
   // Keep the last picker lists while a new scope loads, so the dropdowns never blink.

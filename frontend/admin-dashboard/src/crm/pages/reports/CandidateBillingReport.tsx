@@ -144,7 +144,7 @@ const PAGE_SIZES = [25, 50, 100, 250];
 
 export function CandidateBillingReport() {
   const [stored, setStored] = useSessionState<BillingFilters>("reports.candidateBilling", EMPTY_FILTERS);
-  const f: BillingFilters = { ...EMPTY_FILTERS, ...stored };
+  const f: BillingFilters = useMemo(() => ({ ...EMPTY_FILTERS, ...stored }), [stored]);
   const set = (patch: Partial<BillingFilters>) => setStored((prev) => ({ ...EMPTY_FILTERS, ...prev, ...patch }));
   const [searchBox, setSearchBox] = useState(f.search);
   const [more, setMore] = useState(activeCount(f) > 0);

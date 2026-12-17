@@ -755,7 +755,7 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
   const amt = Math.max(0, Math.round((gross - prior) * 100) / 100);
   /** What the customer owes in money on an invoice once its TDS is taken off. */
   const tdsFor = (id: number) => tdsMap[id]?.amount ?? 0;
-  const dueFor = (o: InvoiceOption) => (tdsMap[o.id]?.base === "part" || tdsMap[o.id]?.base === "full" ? Number(tdsMap[o.id]?.received ?? 0) : netDue(o.balance_amount, tdsFor(o.id)));
+  const dueFor = (o: InvoiceOption) => (tdsMap[o.id]?.base === "part" || tdsMap[o.id]?.base === "full" || tdsMap[o.id]?.partial ? Number(tdsMap[o.id]?.received ?? 0) : netDue(o.balance_amount, tdsFor(o.id)));
   // Preview the allocation so Finance sees where the money goes: typed amounts
   // first, the rest oldest first — the server's `plan_mapping`.
   const preview = useMemo(() => {
@@ -1066,7 +1066,7 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
                                 aria-label={`Amount on ${o.invoice_number}`}
                                 readOnly={locksCash(tdsMap[o.id])}
                                 title={locksCash(tdsMap[o.id])
-                                  ? "Set by the TDS step (amount received / part payment) — press Change to edit it"
+                                  ? "Set by the TDS step (amount received / partially paid) — press Change to edit it"
                                   : "Less than the balance? Type what goes on this invoice — the rest stays due (settle it later if it will not come)"}
                                 onChange={(e) => setTyped((m) => ({ ...m, [o.id]: e.target.value }))} />
                             </label>
@@ -1150,6 +1150,7 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
           defaultRate={defaultRate}
           sections={sections}
           customerName={preset?.customerName || customerName}
+          customerId={customerId ? Number(customerId) : null}
           available={amt > 0 ? Math.max(0, Math.round((amt - preview.rows.filter((r) => r.id !== tdsAsk.id)
             .reduce((t, r) => t + r.take, 0)) * 100) / 100) : undefined}
           onClose={() => setTdsAsk(null)}

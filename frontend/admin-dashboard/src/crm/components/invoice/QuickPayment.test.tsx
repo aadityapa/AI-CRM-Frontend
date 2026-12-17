@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 
-import { TdsDeductionModal } from "./TdsDeduction";
+import { QuickPaymentModal as TdsDeductionModal } from "./TdsDeduction";
 
 // INV-2026-006: ₹40,000 already in, ₹2,40,464 still due; the receipt has ₹2,00,000 left.
 const inv = {
