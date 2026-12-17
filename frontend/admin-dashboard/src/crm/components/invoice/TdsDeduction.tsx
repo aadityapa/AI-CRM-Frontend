@@ -208,7 +208,7 @@ export function tdsPayload(c: TdsChoice) {
 
 /** PURE — the chip on a ticked invoice before saving. */
 export function tdsChipText(c: TdsChoice) {
-  if (c.base === "full") return `Paid in full ${inr(c.received ?? 0)} · no TDS`;
+  if (c.base === "full") return `Paid in full ${inr(c.received ?? 0)} · cash, no new TDS`;
   if (c.tdsIn) return `TDS ${inr(c.amount)} received${c.tdsIn.id ? ` · Received TDS #${c.tdsIn.id}` : ` · Form 16A${c.tdsIn.certificate ? ` ${c.tdsIn.certificate}` : ""}`} · bank pays the rest`;
   if (c.partial) return `Partially paid ${inr(c.received ?? 0)} · TDS ${c.rate}% ${inr(c.amount)} pending from client`;
   if (c.base === "part") return `Partially paid ${inr(c.received ?? 0)} · no TDS · the rest stays due`;
@@ -353,7 +353,7 @@ function ChoiceCard({ on, onClick, icon: Icon, title, tag, sub, tone = "amber", 
  * stays due. `mode="record"` posts to the invoice's record-tds itself (invoice
  * page) and calls `onSaved`; it offers no part payment (there is no cash there).
  */
-type Answer = "tds" | "none" | "part" | "received";
+type Answer = "tds" | "none" | "part" | "received" | "full";
 
 type TdsModalProps = {
   invoice: TdsInvoice;
@@ -391,7 +391,14 @@ function TdsDetailedModal({
   const invoice = useMemo(() => fromInvoiceTotal(invoiceIn), [invoiceIn]);
   const staleSettled = round2(Number(invoiceIn.settled_adjustment || 0));
   const paidIn = round2(Number(invoice.paid_amount || 0));
-  const [answer, setAnswer] = useState<Answer>(initial === null || initial?.base === "full" ? "none" : initial?.base === "part" || initial?.partial ? "part" : "tds");
+  // 17 Dec 2026 (Finance, Aptiv): an invoice whose TDS is already on record (put in
+  // from Received TDS) used to be ticked with no dialog, so Finance could not say
+  // whether this payment clears it or pays only part. Now the dialog opens with
+  // two choices: Paid in full (cash = the open balance) or Partially Paid (cash only).
+  const tdsOnRecord = mode === "choose" && Number(invoice.tds_deducted || 0) > 0;
+  const [answer, setAnswer] = useState<Answer>(tdsOnRecord
+    ? (initial?.base === "part" || initial?.partial ? "part" : "full")
+    : initial === null || initial?.base === "full" ? "none" : initial?.base === "part" || initial?.partial ? "part" : "tds");
   // Partially Paid (16 Dec 2026): the TDS is recorded with the first payment —
   // the customer deducts it on the whole invoice when it books it (194J / 194C:
   // at credit or payment, whichever is earlier). Off when TDS is already booked.
@@ -467,6 +474,7 @@ function TdsDetailedModal({
     : deducted && byReceived ? (split.received ?? 0) : netDue(balance, deducted ? amount : 0);
   const gst = round2(Number(invoice.tax_amount || 0));
   const problem = answer === "none" ? ""
+    : answer === "full" ? (balance > 0.004 ? "" : `Nothing is left to pay on ${invoice.invoice_number || "this invoice"}`)
     : answer === "part" ? (partWithTds && !rateOk ? `Enter a TDS rate between 0 and ${MAX_TDS_RATE} %`
       : partTdsAmt > balance + 0.001 ? `TDS is more than the open balance ${inr(balance)}`
       : partWithTds && part.problem.startsWith("That pays") ? `That pays everything left after TDS (${inr(cashDue)}) — choose "Paid Amount (TDS pending)"`
@@ -479,6 +487,7 @@ function TdsDetailedModal({
   const save = async () => {
     if (problem) return;
     const choice: TdsChoice | null = answer === "none" ? null
+      : answer === "full" ? { rate: 0, base: "full", section: null, amount: 0, baseAmount: 0, received: round2(balance) }
       : answer === "part" ? (partWithTds
         ? { rate: r, base: "taxable", section: section || null, amount: partTdsAmt, baseAmount: round2(Number(invoice.sub_total) || 0), received: part.received, partial: true }
         : { rate: 0, base: "part", section: null, amount: 0, baseAmount: 0, received: part.received })
@@ -506,6 +515,7 @@ function TdsDetailedModal({
   const num = invoice.invoice_number || `#${invoice.id}`;
   const who = customerName || "the customer";
   const label = mode === "record" ? (deducted ? `Record TDS ${inr(amount)}` : "Close")
+    : answer === "full" ? `Map ${inr(balance)} from the bank · invoice reads Paid`
     : answer === "part" ? `Map ${inr(net)} from the bank · rest stays due`
     : gotTds ? `Map ${inr(net)} from the bank · TDS ${inr(amount)} received`
     : deducted ? `Map ${inr(net)} from the bank` : "No TDS — receive in full";
@@ -515,16 +525,20 @@ function TdsDetailedModal({
     ? `TDS ${inr(deducted ? amount : partTdsAmt)} is recorded on the invoice — not taken from this received amount. Map it later in Received TDS.` : "";
   return (
     <Modal title={`TDS on ${num}`} onClose={onClose} xl
-      hero={<DialogHero tone={answer === "part" ? "sky" : gotTds ? "emerald" : "amber"} icon={answer === "part" ? Split : gotTds ? FileCheck2 : Percent}
-        eyebrow={answer === "part" ? "Partially paid" : gotTds ? "TDS received · Form 16A in hand" : "Tax deducted at source"}
-        title={answer === "part" ? <>{who} paid part of {num} now</> : gotTds ? <>{who} paid {num} less TDS — and the TDS is already in</> : <>Did {who} deduct TDS on {num}?</>}
-        subtitle={answer === "part"
+      hero={<DialogHero tone={answer === "part" ? "sky" : gotTds || answer === "full" ? "emerald" : "amber"} icon={answer === "part" ? Split : answer === "full" ? CheckCircle2 : gotTds ? FileCheck2 : Percent}
+        eyebrow={tdsOnRecord ? `TDS already recorded · ${inr(Number(invoice.tds_deducted))}` : answer === "part" ? "Partially paid" : gotTds ? "TDS received · Form 16A in hand" : "Tax deducted at source"}
+        title={answer === "full" ? <>{who} paid {num} in full</> : answer === "part" ? <>{who} paid part of {num} now</> : gotTds ? <>{who} paid {num} less TDS — and the TDS is already in</> : <>Did {who} deduct TDS on {num}?</>}
+        subtitle={answer === "full"
+          ? `The TDS on ${num} is already recorded, so the bank pays the rest — ${inr(balance)}. That amount is mapped as cash and ${num} reads Paid.`
+          : answer === "part"
           ? (partWithTds
             ? "The customer deducts TDS on the whole invoice when it books it, so the TDS is recorded now and the cash due is Basic + GST − TDS. What was paid now is mapped as cash; the rest stays due and the invoice reads Partially paid."
             : "What was paid now is mapped as cash and the invoice reads Partially paid. The rest stays due — map it here again when it arrives.")
           : gotTds ? "The bank pays the invoice less TDS; the TDS itself is already shown on the Form 16A / 26AS. It is recorded in Received TDS and marked received on this invoice now — nothing stays pending."
           : "Customers usually pay the invoice less TDS and deposit the TDS with the government. We count it as settled and follow it as pending from client until the Form 16A comes in."}
-        flow={answer === "part"
+        flow={answer === "full"
+          ? { steps: ["Invoice", "TDS recorded", "Rest paid in the bank", "Paid"], current: 2 }
+          : answer === "part"
           ? { steps: partWithTds ? ["Invoice", "TDS recorded", "Part paid now", "Rest paid → Paid"] : ["Invoice", "Part paid now", "Rest due", "Rest paid → Paid"], current: partWithTds ? 2 : 1 }
           : { steps: ["Invoice", "Customer deducts TDS", "Pays the net amount", "Form 16A received"], current: gotTds ? 3 : deducted ? 2 : 1 }}
         chips={invoice.employee_name || invoice.month_label ? (
@@ -532,7 +546,7 @@ function TdsDetailedModal({
             {[invoice.employee_name, invoice.month_label].filter(Boolean).join(" · ")}
           </span>
         ) : undefined} />}
-      footer={<DialogActions tone={answer === "part" ? "sky" : gotTds ? "emerald" : "amber"} icon={Receipt}
+      footer={<DialogActions tone={answer === "part" ? "sky" : gotTds || answer === "full" ? "emerald" : "amber"} icon={Receipt}
         label={label}
         busy={busy} disabled={!!problem} onCancel={onClose} onConfirm={() => void save()}
         hint={problem ? <span className="text-warning">{problem}</span> : tdsApart ? <span className={gotTds ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}>{tdsApart}</span> : "Ctrl + Enter to confirm"} />}
@@ -545,7 +559,24 @@ function TdsDetailedModal({
               <ArrowLeft size={13} aria-hidden /> Back to the simple view
             </button>
           )}
-          <DialogSection n={1} title="What did the customer pay?" tone={answer === "part" ? "sky" : "amber"} done>
+          <DialogSection n={1} title="What did the customer pay?" tone={answer === "part" ? "sky" : answer === "full" ? "emerald" : "amber"} done>
+            {tdsOnRecord ? (
+              <>
+                <p className="mb-2.5 rounded-control bg-surface-2 px-3 py-2 text-xs text-secondary">
+                  TDS <b className="text-primary">{inr(Number(invoice.tds_deducted))}</b> is already recorded on {num}
+                  {Number(paidIn) > 0 ? <> and <b className="text-primary">{inr(paidIn)}</b> cash came in earlier</> : null} — this payment is cash only.
+                  Still open: <b className="tabular-nums text-primary">{inr(balance)}</b>.
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="What did the customer pay">
+                  <ChoiceCard on={answer === "full"} onClick={() => setAnswer("full")} icon={CheckCircle2} tone="emerald"
+                    title="Paid in full" tag="TDS already recorded"
+                    sub={<>The bank paid the whole <b className="font-semibold tabular-nums">{inr(balance)}</b> still open — {num} reads <b className="font-semibold">Paid</b>.</>} />
+                  <ChoiceCard on={answer === "part"} onClick={() => setAnswer("part")} icon={Split} tone="sky"
+                    title="Partially Paid" tag="rest later"
+                    sub={<>Only part of the <b className="font-semibold tabular-nums">{inr(balance)}</b> came now — type it; {num} reads <b className="font-semibold">Partially paid</b> and the rest stays due.</>} />
+                </div>
+              </>
+            ) : (<>
             <div className={`grid gap-3 ${mode === "choose" ? "sm:grid-cols-2" : ""}`} role="radiogroup" aria-label="What did the customer pay">
               <ChoiceCard on={answer === "tds"} onClick={() => setAnswer("tds")} icon={Percent} tone="amber"
                 title="Paid Amount (TDS pending)" tag="Form 16A awaited"
@@ -573,6 +604,7 @@ function TdsDetailedModal({
                 <Banknote size={13} aria-hidden /> Customer paid the full balance with no TDS? <span className="font-semibold">Map without TDS</span>
               </button>
             )}
+            </>)}
           </DialogSection>
 
           {answer === "part" && (
@@ -768,7 +800,11 @@ function TdsDetailedModal({
           )}
 
           {mode === "choose" && (
-            <WhatHappens tone={answer === "part" ? "sky" : "amber"} items={answer === "part" ? [
+            <WhatHappens tone={answer === "part" ? "sky" : answer === "full" ? "emerald" : "amber"} items={answer === "full" ? [
+              { icon: Landmark, text: <>Exactly <b>{inr(balance)}</b> of this received amount is mapped to {num} as cash.</> },
+              { icon: Percent, text: <>The TDS <b>{inr(Number(invoice.tds_deducted))}</b> already on {num} stays as it is — nothing new is booked.</> },
+              { icon: Receipt, text: <>{num} reads <b>Paid</b>: cash {inr(round2(paidIn + balance))} + TDS {inr(Number(invoice.tds_deducted))} = {inr(invoice.grand_total)}.</> },
+            ] : answer === "part" ? [
               ...(partTdsAmt > 0 ? [{ icon: Percent, text: <>TDS <b>{inr(partTdsAmt)}</b> ({r}% of the Basic Amount) is recorded on {num} as <b>Pending from client</b> — not taken from this received amount; map it in <b>Received TDS</b> when the Form 16A comes.</> }] : []),
               { icon: Landmark, text: <>Exactly <b>{inr(part.received ?? 0)}</b> of this received amount is mapped to {num} as cash.</> },
               { icon: Receipt, text: <>{num} reads <b>Partially paid</b>; <b>{inr(part.after)}</b> stays due in cash — when it arrives, map it here and {num} reads <b>Paid</b>.</> },

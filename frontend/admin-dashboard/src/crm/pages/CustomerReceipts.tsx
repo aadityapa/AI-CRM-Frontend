@@ -778,8 +778,8 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
       setTyped((m) => { const n = { ...m }; delete n[o.id]; return n; });
       return;
     }
-    // Ticking asks about TDS first — unless TDS is already on record for it.
-    if (o.tds) { setSelected((s) => new Set(s).add(o.id)); return; }
+    // Ticking asks first. 17 Dec 2026: an invoice with TDS already on record asks
+    // too — Paid in full or Partially Paid (cash only).
     setTdsAsk(o);
   };
   const answerTds = (o: InvoiceOption, choice: TdsChoice | null) => {
@@ -1070,8 +1070,11 @@ function AddReceiptModal({ customers, preset, onClose, onSaved }: {
                                   : "Less than the balance? Type what goes on this invoice — the rest stays due (settle it later if it will not come)"}
                                 onChange={(e) => setTyped((m) => ({ ...m, [o.id]: e.target.value }))} />
                             </label>
-                            {o.tds ? (
-                              <TdsChip tds={o.tds} />
+                            {o.tds && <TdsChip tds={o.tds} />}
+                            {o.tds && !tdsMap[o.id] ? (
+                              <button type="button" className="inline-flex items-center gap-1 font-semibold text-sky-600 hover:underline" onClick={() => setTdsAsk(o)}>
+                                <Pencil size={11} aria-hidden /> Paid in full or part?
+                              </button>
                             ) : tdsMap[o.id] ? (
                               <>
                                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 ring-1 ring-inset ring-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-800">

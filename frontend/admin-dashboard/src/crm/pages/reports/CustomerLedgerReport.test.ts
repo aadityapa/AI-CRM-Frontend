@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { EMPTY_LEDGER_FILTERS, activeFilterCount, approvalViewWords, fyLabelOf, ledgerQuery, money, shiftAnchor } from "./CustomerLedgerReport";
+import { EMPTY_LEDGER_FILTERS, activeFilterCount, approvalViewWords, fyLabelOf, ledgerQuery, money, shiftAnchor, tdsClosingOf } from "./CustomerLedgerReport";
 import { attentionOrder, weekLogged, type TeamRow } from "../MyTeam";
 import { logStreak } from "../dashboard/EmployeeDashboard";
 
@@ -54,3 +54,14 @@ describe("my team + the employee dashboard helpers", () => {
     expect(logStreak([], "2026-11-27")).toBe(0);
   });
 });
+
+describe("customer ledger — TDS closing (17 Dec 2026)", () => {
+  it("is opening pending + deducted − received (16A); the server's figure wins", () => {
+    const r = { opening: { tds_pending: 600 }, totals: { tds_deducted: 2500, tds_received: 500 } };
+    expect(tdsClosingOf(r)).toEqual({ opening_pending: 600, deducted: 2500, received: 500, closing_pending: 2600 });
+    expect(tdsClosingOf(r, false).closing_pending).toBe(2000);
+    const server = { opening_pending: 1, deducted: 2, received: 0, closing_pending: 3 };
+    expect(tdsClosingOf({ ...r, tds_closing: server })).toBe(server);
+  });
+});
+

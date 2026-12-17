@@ -53,10 +53,24 @@ type Options = {
   owners: Opt[]; months: { key: string; label: string }[]; statuses: { key: string; label: string }[];
   stages: { key: string; label: string }[]; gst_types: { key: string; label: string }[]; tds: { key: string; label: string }[];
 };
+/** 17 Dec 2026 — TDS the way Finance reads its "TDS receivable": opening pending +
+ * deducted − received (Form 16A) = closing pending from the client. */
+export type TdsClosing = { opening_pending: number; deducted: number; received: number; closing_pending: number };
+
+/** PURE — the server's TDS closing, else worked out the same way (older server: no opening). */
+export function tdsClosingOf(r: { opening: { tds_pending?: number }; totals: Pick<LedgerTotals, "tds_deducted" | "tds_received">; tds_closing?: TdsClosing }, withOpening = true): TdsClosing {
+  if (r.tds_closing) return r.tds_closing;
+  const op = withOpening ? Math.round(Number(r.opening.tds_pending || 0) * 100) / 100 : 0;
+  const ded = Number(r.totals.tds_deducted || 0);
+  const got = Number(r.totals.tds_received || 0);
+  return { opening_pending: op, deducted: ded, received: got, closing_pending: Math.round((op + ded - got) * 100) / 100 };
+}
+
 type ApprovalPart = { invoices: number; grand_total: number; balance: number };
 type Report = {
   title: string; window: { from: string | null; to: string | null; as_of: string };
-  opening: { invoices: number; billed: number; balance: number }; totals: LedgerTotals; closing_balance: number;
+  opening: { invoices: number; billed: number; balance: number; tds_pending?: number }; totals: LedgerTotals; closing_balance: number;
+  tds_closing?: TdsClosing;
   options: Options; rows: LedgerRow[]; groups?: { key: number | string; label: string; rows: LedgerRow[]; totals: LedgerTotals }[];
   total: number; page: number; limit: number; all_count: number;
   approval?: { all: ApprovalPart; approved: ApprovalPart; not_approved: ApprovalPart };
@@ -221,6 +235,7 @@ export function CustomerLedgerReport() {
           : new Date(filters.anchor).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 
   const t = report?.totals;
+  const tc = report ? tdsClosingOf(report, filters.mode !== "all") : null;
   const toggleGroup = (k: string) => setOpenGroups((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
 
   return (
@@ -370,7 +385,7 @@ export function CustomerLedgerReport() {
           <Tile label="Billed (Basic)" value={inrCompact(t.basic)} sub={`${t.invoices} invoice${t.invoices === 1 ? "" : "s"} · GST ${inrCompact(t.gst)}`} />
           <Tile label="Grand total" value={inrCompact(t.grand_total)} sub={`CGST ${inrCompact(t.cgst)} · SGST ${inrCompact(t.sgst)} · IGST ${inrCompact(t.igst)}`} tone="brand" />
           <Tile label="Received" value={inrCompact(t.received)} sub={t.collection_pct != null ? `${t.collection_pct}% collected incl. TDS` : "cash mapped to these invoices"} tone="success" />
-          <Tile label="TDS" value={inrCompact(t.tds_deducted)} sub={`${inrCompact(t.tds_received)} received (16A) · ${inrCompact(t.tds_pending)} pending`} tone={t.tds_pending > 0 ? "warning" : "neutral"} />
+          <Tile label="TDS" value={inrCompact(t.tds_deducted)} sub={`${inrCompact(t.tds_received)} received (16A) · closing ${inrCompact(tc!.closing_pending)} pending`} tone={tc!.closing_pending > 0 ? "warning" : "neutral"} />
           <Tile label="Closing balance" value={inrCompact(report.closing_balance)} sub={t.overdue ? `${t.overdue} overdue · ${inrCompact(t.overdue_amount)}` : "nothing overdue"} tone={t.overdue ? "danger" : "neutral"} />
         </div>
       )}
@@ -430,10 +445,28 @@ export function CustomerLedgerReport() {
               {report.total > 0 && (
                 <tfoot className="border-t-2 border-subtle bg-surface-2 font-bold text-primary">
                   <tr>
-                    <td className="px-3 py-2" colSpan={4}>Total · {t!.invoices} invoices{report.opening.balance ? ` · opening ${money(report.opening.balance)}` : ""}</td>
+                    <td className="px-3 py-2" colSpan={4}>Total · {t!.invoices} invoices</td>
                     <Td right>{money(t!.basic)}</Td><Td right>{money(t!.cgst)}</Td><Td right>{money(t!.sgst)}</Td><Td right>{money(t!.igst)}</Td>
-                    <Td right>{money(t!.grand_total)}</Td><Td right>{money(t!.received)}</Td><Td right>{money(t!.tds_deducted)}</Td>
-                    <Td right>{money(t!.balance)}<span className="block text-[10px] font-normal text-muted">closing {money(report.closing_balance)}</span></Td>
+                    <Td right>{money(t!.grand_total)}</Td><Td right>{money(t!.received)}</Td>
+                    <Td right>{money(t!.tds_deducted)}<span className="block text-[10px] font-normal text-muted">{money(t!.tds_received)} received (16A)</span></Td>
+                    <Td right>{money(t!.balance)}</Td>
+                  </tr>
+                  {/* 17 Dec 2026 — TDS closing as Finance reads it: opening pending + deducted − received (16A). */}
+                  <tr className="border-t border-subtle bg-amber-50/70 text-amber-900 dark:bg-amber-950/25 dark:text-amber-100">
+                    <td className="px-3 py-2" colSpan={4}>TDS closing<span className="block text-[10px] font-normal">pending from client (TDS receivable)</span></td>
+                    <td className="px-3 py-2 text-right font-normal tabular-nums" colSpan={6}>
+                      {tc!.opening_pending ? <>Opening pending {money(tc!.opening_pending)} + </> : null}TDS deducted {money(tc!.deducted)} − received (Form 16A) {money(tc!.received)} =
+                    </td>
+                    <Td right className={tc!.closing_pending > 0 ? "text-amber-700 dark:text-amber-300" : ""}>{money(tc!.closing_pending)}</Td>
+                    <td />
+                  </tr>
+                  <tr className="border-t border-subtle">
+                    <td className="px-3 py-2" colSpan={4}>Closing balance<span className="block text-[10px] font-normal text-muted">still to collect in cash</span></td>
+                    <td className="px-3 py-2 text-right font-normal tabular-nums text-secondary" colSpan={6}>
+                      {report.opening.balance ? <>Opening {money(report.opening.balance)} + </> : null}balance on these invoices {money(t!.balance)} =
+                    </td>
+                    <Td right className="text-muted">{money(tc!.closing_pending)}<span className="block text-[10px] font-normal">TDS pending</span></Td>
+                    <Td right className={report.closing_balance > 0 ? "text-rose-700 dark:text-rose-300" : ""}>{money(report.closing_balance)}</Td>
                   </tr>
                 </tfoot>
               )}
@@ -454,7 +487,7 @@ export function CustomerLedgerReport() {
         Every line is an issued tax invoice (Proformas are not invoices) on its invoice date — by default only the ones the customer has
         approved; switch to "Not approved yet" to see the rest. The opening balance, totals and the CSV / Excel follow that choice. Basic = value before GST; GST split by the buyer's state
         (CGST + SGST within Maharashtra, IGST outside); Received = cash mapped to the invoice; TDS = booked on it, with what came in on Form 16A;
-        Balance = grand total − received − TDS − settled adjustment. Opening + billed − received − TDS − adjusted = closing, over the lines shown.
+        Balance = grand total − received − TDS − settled adjustment. Opening + billed − received − TDS − adjusted = closing, over the lines shown. TDS closing = opening TDS pending + TDS deducted − TDS received (Form 16A) — what the clients still owe as TDS certificates.
       </p>
     </div>
   );

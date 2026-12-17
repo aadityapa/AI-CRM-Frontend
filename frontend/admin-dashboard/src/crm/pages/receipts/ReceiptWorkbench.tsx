@@ -534,7 +534,7 @@ export function MapInvoicesModal({ receipt, onClose, onSaved }: {
       setTdsMap((m) => { const n = { ...m }; delete n[o.id]; return n; });
       return;
     }
-    if (o.tds) { setSelected((s) => [...s, o.id]); return; }
+    // 17 Dec 2026: an invoice with TDS already on record asks too — Paid in full or Partially Paid.
     setTdsAsk(o);
   };
 
@@ -707,8 +707,10 @@ export function MapInvoicesModal({ receipt, onClose, onSaved }: {
                           </div>
                           {on && (
                             <div className="flex flex-wrap items-center gap-2 border-t border-emerald-200 px-3 py-1.5 pl-11 text-[11px] dark:border-emerald-900">
-                              {o.tds ? <TdsChip tds={o.tds} compact />
-                                : tdsMap[o.id] ? (
+                              {o.tds && <TdsChip tds={o.tds} compact />}
+                              {o.tds && !tdsMap[o.id] ? (
+                                  <button type="button" className="font-semibold text-sky-600 hover:underline" onClick={() => setTdsAsk(o)}>Paid in full or part?</button>
+                                ) : tdsMap[o.id] ? (
                                   <>
                                     <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 ring-1 ring-inset ring-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-800">
                                       <Percent size={11} aria-hidden /> {tdsChipText(tdsMap[o.id]!)}
