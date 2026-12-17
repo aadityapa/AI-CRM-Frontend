@@ -65,18 +65,21 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
  *  (`cap`) and the extra stays with the customer as TDS in plus. */
 export function tdsPlan(available: number, ids: number[], open: Record<number, number>, cap: Record<number, number>,
                         typed: Record<number, string>): {
-  take: Record<number, number>; extra: Record<number, number>; left: number; plus: number; over: string;
+  take: Record<number, number>; extra: Record<number, number>; left: number; plus: number; raised: number; over: string;
 } {
   const take: Record<number, number> = {};
   const extra: Record<number, number> = {};
   let left = round2(available);
   let plus = 0;
-  let over = "";
+  let raised = 0;
+  const over = "";
   for (const id of ids) {
     const raw = typed[id];
     if (raw == null || raw === "") continue;
     const v = round2(Math.max(0, Number(raw) || 0));
-    if (v > round2(left - plus) + 0.004) over = over || "The amounts are more than this TDS";
+    // 17 Dec 2026 (later): whatever TDS is typed is accepted — the credit grows to it.
+    const spare = round2(left - plus);
+    if (v > spare + 0.004) { raised = round2(raised + v - spare); left = round2(left + v - spare); }
     const t = round2(Math.min(v, Math.max(0, cap[id] ?? 0)));
     take[id] = t;
     if (v - t > 0.004) { extra[id] = round2(v - t); plus = round2(plus + v - t); }
@@ -90,7 +93,7 @@ export function tdsPlan(available: number, ids: number[], open: Record<number, n
     spare = round2(spare - v);
     left = round2(left - v);
   }
-  return { take, extra, left, plus, over };
+  return { take, extra, left, plus, raised, over };
 }
 
 /** PURE: the invoices of a branch — those billed to it, and those with no branch on record. */
@@ -537,7 +540,8 @@ function TdsMapDialog({ customers, presetCustomer, onClose, onSaved, onUseExisti
       .then((r) => setReceiptOpts(r.data || [])).catch(() => setReceiptOpts([]));
   }, [customerId]); // eslint-disable-line react-hooks/exhaustive-deps
   const ticked = options.filter((o) => sel.selected.has(o.id)).reduce((t, o) => t + o.tds_open, 0);
-  const missing = !customerId ? "Pick the customer" : !(amt > 0) ? "Enter the TDS amount" : !receivedDate ? "Pick the date" : sel.plan.over;
+  const total = round2(amt + sel.plan.raised);   // what is typed on the invoices counts as received
+  const missing = !customerId ? "Pick the customer" : !(total > 0) ? "Enter the TDS amount" : !receivedDate ? "Pick the date" : sel.plan.over;
   const upload = async (file: File) => {
     try {
       const res = await crmUpload<{ url: string; name: string }>("/api/customer-receipts/proof", file);
@@ -549,7 +553,7 @@ function TdsMapDialog({ customers, presetCustomer, onClose, onSaved, onUseExisti
     setBusy(true); setError("");
     try {
       const res = await crmPost("/api/tds-receipts", {
-        customer_id: Number(customerId), branch_id: branchNum, received_date: receivedDate, amount: amt,
+        customer_id: Number(customerId), branch_id: branchNum, received_date: receivedDate, amount: total,
         certificate_number: certificate.trim() || null, quarter: quarter.trim() || null, section: section || null,
         reference_number: reference.trim() || null, notes: notes.trim() || null,
         receipt_id: receiptId ? Number(receiptId) : null,
@@ -648,9 +652,13 @@ function TdsMapDialog({ customers, presetCustomer, onClose, onSaved, onUseExisti
         <aside className="h-fit space-y-2 rounded-card border border-subtle bg-surface-2 p-3 text-sm lg:sticky lg:top-0">
           <div className="font-bold text-primary">Where the TDS goes</div>
           <dl className="space-y-1">
-            <div className="flex justify-between"><dt className="text-muted">TDS received</dt><dd className="font-semibold tabular-nums">{inr(amt)}</dd></div>
+            <div className="flex justify-between"><dt className="text-muted">TDS received</dt><dd className="font-semibold tabular-nums">{inr(round2(amt + sel.plan.raised))}</dd></div>
+            {sel.plan.raised > 0 && (
+              <p className="rounded-control bg-amber-50 px-2 py-1 text-[11px] text-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
+                You typed {inr(round2(amt + sel.plan.raised))} on the invoices — more than the {inr(amt)} entered above. It is saved as {inr(round2(amt + sel.plan.raised))} TDS received.</p>
+            )}
             {branchName && <div className="flex justify-between"><dt className="text-muted">Branch</dt><dd className="font-semibold">{branchName}</dd></div>}
-            <div className="flex justify-between"><dt className="text-muted">Mapped to {sel.plan.ids.length} invoice(s)</dt><dd className="font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">{inr(Math.max(0, amt - Math.max(0, sel.plan.left)))}</dd></div>
+            <div className="flex justify-between"><dt className="text-muted">Mapped to {sel.plan.ids.length} invoice(s)</dt><dd className="font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">{inr(Math.max(0, round2(amt + sel.plan.raised - Math.max(0, sel.plan.left))))}</dd></div>
             {sel.plan.plus > 0 && (
               <div className="flex justify-between"><dt className="text-muted">TDS in plus (more than the invoices&apos; TDS)</dt><dd className="font-semibold tabular-nums text-purple-700 dark:text-purple-300">{inr(sel.plan.plus)}</dd></div>
             )}
@@ -807,7 +815,7 @@ function TdsEntryModal({ entry, canEdit, startMap, onClose, onChanged, onDelete 
             <p className="mt-2 text-xs text-muted">
               {sel.plan.plus > 0 && <>TDS in plus after this: <b className="text-purple-700 dark:text-purple-300">{inr(sel.plan.left)}</b> (<b>{inr(sel.plan.plus)}</b> typed above the invoices&apos; TDS) · </>}
               {sel.plan.plus <= 0 && <>Left after this: <b className="text-primary">{inr(Math.max(0, sel.plan.left))}</b></>}
-              {sel.plan.over ? <span className="ml-2 text-rose-600">{sel.plan.over}</span> : null}</p>
+              {sel.plan.raised > 0 && <span className="ml-1 text-amber-700 dark:text-amber-300">· You typed {inr(sel.plan.raised)} more than this TDS holds — it is raised to what you typed.</span>}</p>
           </section>
         )}
         <DialogFailure message={error} />

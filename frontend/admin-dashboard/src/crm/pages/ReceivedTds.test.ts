@@ -8,7 +8,12 @@ describe("Received TDS", () => {
     const p = tdsPlan(150, [1, 2], { 1: 100, 2: 100 }, { 1: 100, 2: 1180 }, { 2: "120" });
     expect(p.take).toEqual({ 2: 120, 1: 30 });
     expect(p.left).toBe(0);
-    expect(tdsPlan(50, [1], { 1: 100 }, { 1: 100 }, { 1: "200" }).over).toBeTruthy();
+    // 17 Dec 2026 (later): typing more than the credit raises it — never refused.
+    const r = tdsPlan(50, [1], { 1: 100 }, { 1: 100 }, { 1: "200" });
+    expect(r.over).toBe("");
+    expect(r.raised).toBe(150);
+    expect(r.take).toEqual({ 1: 100 });
+    expect(r.plus).toBe(100);
   });
   it("keeps TDS typed above an invoice's TDS as plus (17 Dec 2026)", () => {
     // ₹15,000 typed on an invoice with ₹3,040 pending: 3,040 settles it, 11,960 stays in plus.
@@ -18,6 +23,12 @@ describe("Received TDS", () => {
     expect(p.plus).toBe(11960);
     expect(p.left).toBe(11960);
     expect(p.over).toBe("");
+    expect(p.raised).toBe(0);
+    // The screenshot: 15,000 entered, 17,000 typed, 12,480 pending → 17,000 received, 4,520 in plus.
+    const s = tdsPlan(15000, [1], { 1: 12480 }, { 1: 12480 }, { 1: "17000" });
+    expect(s.raised).toBe(2000);
+    expect(s.plus).toBe(4520);
+    expect(s.left).toBe(4520);
     // The plus is spoken for: an untyped invoice does not take it.
     const q = tdsPlan(15000, [1, 2], { 1: 3040, 2: 5000 }, { 1: 3040, 2: 5000 }, { 1: "15000" });
     expect(q.take[2]).toBe(0);
