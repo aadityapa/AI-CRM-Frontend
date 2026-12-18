@@ -27,4 +27,13 @@ describe("an invoice whose TDS is already on record (17 Dec 2026)", () => {
     expect(screen.getByRole("radio", { name: /Partially Paid/ }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getAllByText(/this payment is cash only/).length).toBeGreaterThan(0);
   });
+
+  it("an amount typed under Partially Paid that clears the balance settles in full (18 Dec 2026)", () => {
+    const onSave = vi.fn();
+    render(<TdsDeductionModal invoice={inv} customerName="APTIV" onClose={() => {}} onSave={onSave} />);
+    fireEvent.click(screen.getByRole("radio", { name: /Partially Paid/ }));
+    fireEvent.change(screen.getByLabelText(/Paid now by APTIV/), { target: { value: "298212.41" } });
+    fireEvent.click(screen.getByRole("button", { name: /Map ₹2,98,212\.41 from the bank · invoice reads Paid/ }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ base: "full", received: 298212.41 }));
+  });
 });

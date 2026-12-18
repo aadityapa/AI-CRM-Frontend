@@ -454,6 +454,11 @@ function TdsDetailedModal({
     : invoice, [invoice, partTdsAmt]);
   const cashDue = round2(Number(partInv.balance_amount) || 0);
   const part = useMemo(() => partPayment(partInv, typedPart), [partInv, typedPart]);
+  // 18 Dec 2026 (Finance, Visteon ₹38,016): an amount typed under Partially Paid that
+  // clears what is left is ACCEPTED and settles the invoice in full — no ₹1 left due.
+  // More than what is left maps what is left; the extra stays on the received amount.
+  const partClears = answer === "part" && typedPart != null && Number.isFinite(typedPart) && cashDue > 0.004 && typedPart >= cashDue - 0.005;
+  const partOver = partClears ? round2((typedPart as number) - cashDue) : 0;
   const byRate = useMemo(
     () => computeTds(invoice, deducted && rateOk && !byReceived ? r : 0, byReceived ? "taxable" : base),
     [invoice, deducted, rateOk, r, base, byReceived]);
@@ -470,14 +475,14 @@ function TdsDetailedModal({
   const balance = Number(invoice.balance_amount || 0);
   const tooMuch = deducted && !byReceived && amount > balance + 0.001;
   const highTds = deducted && byReceived && !split.problem && (split.pct ?? 0) > HIGH_TDS_PCT;
-  const net = answer === "part" ? (part.received ?? 0)
+  const net = partClears ? cashDue : answer === "part" ? (part.received ?? 0)
     : deducted && byReceived ? (split.received ?? 0) : netDue(balance, deducted ? amount : 0);
   const gst = round2(Number(invoice.tax_amount || 0));
   const problem = answer === "none" ? ""
     : answer === "full" ? (balance > 0.004 ? "" : `Nothing is left to pay on ${invoice.invoice_number || "this invoice"}`)
     : answer === "part" ? (partWithTds && !rateOk ? `Enter a TDS rate between 0 and ${MAX_TDS_RATE} %`
       : partTdsAmt > balance + 0.001 ? `TDS is more than the open balance ${inr(balance)}`
-      : partWithTds && part.problem.startsWith("That pays") ? `That pays everything left after TDS (${inr(cashDue)}) — choose "Paid Amount (TDS pending)"`
+      : partClears ? ""
       : part.problem)
     : byReceived ? (split.problem || (highTds && !bigTdsOk ? `TDS of ${split.pct}% is unusually high — record a part payment, or tick that it really is TDS` : ""))
     : zeroTds ? `0% means no TDS — press "0% · No TDS" to map the full balance`
@@ -488,6 +493,9 @@ function TdsDetailedModal({
     if (problem) return;
     const choice: TdsChoice | null = answer === "none" ? null
       : answer === "full" ? { rate: 0, base: "full", section: null, amount: 0, baseAmount: 0, received: round2(balance) }
+      : partClears ? (partWithTds
+        ? { rate: r, base: "taxable", section: section || null, amount: partTdsAmt, baseAmount: round2(Number(invoice.sub_total) || 0) }
+        : { rate: 0, base: "full", section: null, amount: 0, baseAmount: 0, received: cashDue })
       : answer === "part" ? (partWithTds
         ? { rate: r, base: "taxable", section: section || null, amount: partTdsAmt, baseAmount: round2(Number(invoice.sub_total) || 0), received: part.received, partial: true }
         : { rate: 0, base: "part", section: null, amount: 0, baseAmount: 0, received: part.received })
@@ -516,6 +524,7 @@ function TdsDetailedModal({
   const who = customerName || "the customer";
   const label = mode === "record" ? (deducted ? `Record TDS ${inr(amount)}` : "Close")
     : answer === "full" ? `Map ${inr(balance)} from the bank · invoice reads Paid`
+    : partClears ? `Map ${inr(net)} from the bank · invoice reads Paid`
     : answer === "part" ? `Map ${inr(net)} from the bank · rest stays due`
     : gotTds ? `Map ${inr(net)} from the bank · TDS ${inr(amount)} received`
     : deducted ? `Map ${inr(net)} from the bank` : "No TDS — receive in full";
@@ -883,9 +892,14 @@ function TdsDetailedModal({
           </div>
           {answer === "part" && (
             <div className="rounded-control bg-sky-50 p-3 dark:bg-sky-950/30">
-              <div className="text-[11px] font-bold uppercase tracking-wide text-sky-800 dark:text-sky-300">Cash still due — invoice reads Partially paid</div>
-              <div className="text-xl font-bold tabular-nums text-sky-700 dark:text-sky-300">{inr(part.after)}</div>
-              {!part.problem && (
+              <div className="text-[11px] font-bold uppercase tracking-wide text-sky-800 dark:text-sky-300">{partClears ? "Nothing left due — invoice reads Paid" : "Cash still due — invoice reads Partially paid"}</div>
+              <div className="text-xl font-bold tabular-nums text-sky-700 dark:text-sky-300">{inr(partClears ? 0 : part.after)}</div>
+              {partClears && (
+                <p className="mt-0.5 text-[11px] text-sky-800/80 dark:text-sky-200/80">
+                  This clears what was left{partOver > 0.004 ? <> — the extra {inr(partOver)} stays on the received amount</> : null}.
+                </p>
+              )}
+              {!partClears && !part.problem && (
                 <p className="mt-0.5 text-[11px] text-sky-800/80 dark:text-sky-200/80">
                   Basic Amount {inr(part.due.base)} · GST {inr(part.due.gst)}
                 </p>

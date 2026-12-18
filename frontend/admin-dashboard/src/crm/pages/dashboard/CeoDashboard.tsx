@@ -36,10 +36,11 @@ import { ErrorBox, SkeletonText, btnSecondary, useToast } from "../../components
 import { RevenueTargetsModal } from "../../components/RevenueTargetsModal";
 import type { TargetsForModal } from "../../components/RevenueTargetsModal";
 import {
-  CONTROL, DateStepper, Delta, FilteredBars, ICON_BTN, MiniStat, Panel, PeriodSwitcher, STATE_CHIP,
+  CONTROL, DateStepper, Delta, FilteredBars, ICON_BTN, MiniStat, Panel, PeriodSwitcher, RangeStepper, STATE_CHIP,
+  quickRange, rangeParam, rangeProblem,
   Speedometer, Tile, inr, inrCompact, num, openBarLink, pct, shiftMonthKey, thisMonthKey,
 } from "../../components/controlTower";
-import type { PeriodKind, StateTone } from "../../components/controlTower";
+import type { DateRange, PeriodChoice, PeriodKind, StateTone } from "../../components/controlTower";
 import type { RevenueReportData } from "../reports/RevenueReport";
 import { PaceCard } from "./HiringControlTower";
 import type { HiringData } from "./HiringControlTower";
@@ -70,7 +71,7 @@ type DataTab = Exclude<CeoTab, "billing" | "approvals">;
 const OWN_TABS: CeoTab[] = ["billing", "approvals"];
 
 export type CeoPeriod = {
-  kind: PeriodKind; key: string; label: string; short_label: string; fy_label: string;
+  kind: PeriodChoice; key: string; label: string; short_label: string; fy_label: string;
   anchor_month: string; start: string; end: string; months: number; is_current: boolean;
   comparison_label: string; previous_key: string;
 };
@@ -308,7 +309,10 @@ const MONEY_METRIC: Record<string, string> = {
 const moneyMetric = (series: string, fallback = "billed") => MONEY_METRIC[series] ?? fallback;
 
 /** Reports ▸ Revenue at the same anchor + zoom — the page behind every money tile. */
-const revenueLink = (p: CeoPeriod) => `reports?tab=revenue&month=${p.anchor_month}&period=${p.kind}`;
+// The Revenue report has no date range: a "Date wise" dashboard opens it on the range's last month.
+const revenueLink = (p: CeoPeriod) => p.kind === "custom"
+  ? `reports?tab=revenue&month=${p.end.slice(0, 7)}&period=month`
+  : `reports?tab=revenue&month=${p.anchor_month}&period=${p.kind}`;
 
 const KIND_CHIP: Record<Kind, string> = {
   internal: "bg-success-soft text-success",
@@ -740,7 +744,7 @@ function FinanceTab({ d, period, showOnAccount = false }: { d: FinanceData; peri
             predicted: drill("predicted"),
           }}
           title={`How ${period.kind === "fy" ? "the year" : "the period"} unfolded`}
-          hint="Every figure by the invoice's work month · Bank = cash, TDS = what the customer withholds · Predicted = the deployed team × the rate in force that month"
+          hint={`${period.kind === "custom" ? "Every figure by the invoice date, inside the dates you chose" : "Every figure by the invoice's work month"} · Bank = cash, TDS = what the customer withholds · Predicted = the deployed team × the rate in force that month${period.kind === "custom" ? " (whole months)" : ""}`}
           headerExtra={hasCash ? <GlassToggle value={countedBy} options={COUNTED_BY_OPTIONS} onChange={setCountedBy} label="Counted by" /> : undefined}
           onOpen={(row, s, ticked, e) => openBarLink(insightLink("billed", period, {
             ...scopeIds, fmonth: row.key, series: seriesParam(ticked), bar: s }), e)}
@@ -1740,13 +1744,21 @@ function CeoDashboardInner({ tabs: allowed, canSetTargets = true, showOnAccount 
   const readyCount = useApprovalsBadge(showApprovals);
   const [period, setPeriod] = useState<PeriodKind>("fy");
   const [month, setMonth] = useState<string>(thisMonthKey());
+  // 18 Dec 2026 — "Date wise": any From – To dates beside Month / Quarter / Financial
+  // year (the default). While set, every tab below reads exactly that range.
+  const [range, setRange] = useState<DateRange | null>(null);
+  // A half-typed or backwards range is never sent — the last good one stays on screen.
+  const [sentRange, setSentRange] = useState<DateRange | null>(null);
+  useEffect(() => { if (!range || !rangeProblem(range)) setSentRange(range); }, [range]);
+  const qMonth = sentRange ? rangeParam(sentRange) : month;
+  const qPeriod = sentRange ? "custom" : period;
 
   // 24 Oct 2026 — the Finance tab narrows to one customer / project (the same
   // scope as the Revenue report); the other tabs never send it.
   const [scope, setScope] = useState<{ customer: number | null; project: number | null; branch: number | null }>({ customer: null, project: null, branch: null });
   const scoped = dataTab === "finance";
   const url = `/api/dashboard/ceo${qs({
-    tab: dataTab, month, period,
+    tab: dataTab, month: qMonth, period: qPeriod,
     customer_id: scoped ? scope.customer ?? undefined : undefined,
     project_id: scoped ? scope.project ?? undefined : undefined,
     branch_id: scoped ? scope.branch ?? undefined : undefined,
@@ -1797,8 +1809,11 @@ function CeoDashboardInner({ tabs: allowed, canSetTargets = true, showOnAccount 
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {!isBilling && <PeriodSwitcher value={period} onChange={setPeriod} />}
-            {!isBilling && <DateStepper month={month} period={period} atCurrent={atCurrent} onShift={(d) => setMonth((m) => shiftMonthKey(m, d))} onPick={setMonth} />}
+            {!isBilling && <PeriodSwitcher value={period} onChange={(v) => { setPeriod(v); setRange(null); }}
+              range={{ active: !!range, onPick: () => setRange((r) => r ?? quickRange("month")) }} />}
+            {!isBilling && (range
+              ? <RangeStepper range={range} onChange={setRange} />
+              : <DateStepper month={month} period={period} atCurrent={atCurrent} onShift={(d) => setMonth((m) => shiftMonthKey(m, d))} onPick={setMonth} />)}
             {canSetTargets && !isBilling && (
               <button type="button" className={`${btnSecondary} h-9 min-h-0 gap-1.5`} onClick={() => void openTargets()} title="Set the monthly, quarterly and yearly revenue targets">
                 <Target className="h-4 w-4" aria-hidden /> Targets

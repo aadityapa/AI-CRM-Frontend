@@ -185,24 +185,153 @@ export const tooltipStyle = {
   fontWeight: 600,
 } as const;
 
+/* ---------- date range ("Date wise", 18 Dec 2026) ---------- */
+
+/** A From – To range the dashboards take beside Month / Quarter / Financial year.
+ *  It travels as `period=custom&month=YYYY-MM-DD:YYYY-MM-DD` — the server's own format. */
+export type DateRange = { from: string; to: string };
+/** What a payload's `period.kind` can be. */
+export type PeriodChoice = PeriodKind | "custom";
+
+const isoOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+/** Today as YYYY-MM-DD (local wall clock, never UTC). */
+export const todayIso = (): string => isoOf(new Date());
+const dayOf = (iso: string) => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d); };
+const plusDays = (iso: string, n: number) => { const d = dayOf(iso); d.setDate(d.getDate() + n); return isoOf(d); };
+
+export const rangeParam = (r: DateRange): string => `${r.from}:${r.to}`;
+/** "2026-06-10:2026-08-20" → the range; anything else → null. PURE. */
+export function parseRangeParam(raw: string | null | undefined): DateRange | null {
+  const m = /^(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/.exec((raw || "").trim());
+  if (!m || m[1] > m[2]) return null;
+  return { from: m[1], to: m[2] };
+}
+/** Days in the range, both ends counted. PURE. */
+export const rangeDays = (r: DateRange): number => Math.round((dayOf(r.to).getTime() - dayOf(r.from).getTime()) / 86_400_000) + 1;
+/** The same number of days, `steps` ranges earlier (−) or later (+). PURE. */
+export function shiftRange(r: DateRange, steps: number): DateRange {
+  const n = rangeDays(r) * steps;
+  return { from: plusDays(r.from, n), to: plusDays(r.to, n) };
+}
+/** Why a range cannot be used, in words — or null. PURE. */
+export function rangeProblem(r: DateRange): string | null {
+  if (!r.from || !r.to) return "Pick both dates";
+  if (r.to < r.from) return "The To date is before the From date";
+  if (rangeDays(r) > 1100) return "A date range can be at most three years";
+  return null;
+}
+
+export const RANGE_PICKS = [
+  { key: "today", label: "Today" },
+  { key: "yesterday", label: "Yesterday" },
+  { key: "last7", label: "Last 7 days" },
+  { key: "last30", label: "Last 30 days" },
+  { key: "month", label: "This month" },
+  { key: "last_month", label: "Last month" },
+  { key: "quarter", label: "This quarter" },
+  { key: "fy", label: "This FY to date" },
+] as const;
+export type RangePick = (typeof RANGE_PICKS)[number]["key"];
+
+/** A quick pick → its dates, as of `today` (YYYY-MM-DD). Quarters follow the Indian FY. PURE. */
+export function quickRange(pick: RangePick, today: string = todayIso()): DateRange {
+  const [y, m] = today.split("-").map(Number);
+  const first = (yy: number, mm: number) => `${yy}-${String(mm).padStart(2, "0")}-01`;
+  switch (pick) {
+    case "today": return { from: today, to: today };
+    case "yesterday": { const d = plusDays(today, -1); return { from: d, to: d }; }
+    case "last7": return { from: plusDays(today, -6), to: today };
+    case "last30": return { from: plusDays(today, -29), to: today };
+    case "month": return { from: first(y, m), to: today };
+    case "last_month": {
+      const py = m === 1 ? y - 1 : y; const pm = m === 1 ? 12 : m - 1;
+      return { from: first(py, pm), to: plusDays(first(y, m), -1) };
+    }
+    case "quarter": {
+      const qm = m - ((m - FY_START_MONTH + 12) % 3);          // first month of the FY quarter
+      return qm >= 1 ? { from: first(y, qm), to: today } : { from: first(y - 1, qm + 12), to: today };
+    }
+    default: return { from: first(m >= FY_START_MONTH ? y : y - 1, FY_START_MONTH), to: today };
+  }
+}
+/** Which quick pick a range is, if any. PURE. */
+export function pickOfRange(r: DateRange, today: string = todayIso()): RangePick | null {
+  return RANGE_PICKS.find((p) => { const q = quickRange(p.key, today); return q.from === r.from && q.to === r.to; })?.key ?? null;
+}
+
 /** Segmented control. One control, three zooms — not three tabs that each
- *  reload a different page, because every panel below reads the same payload. */
-export function PeriodSwitcher({ value, onChange }: { value: PeriodKind; onChange: (v: PeriodKind) => void }) {
+ *  reload a different page, because every panel below reads the same payload.
+ *  With `range`, a fourth choice "Date wise" (any From – To dates). */
+export function PeriodSwitcher({ value, onChange, range }: {
+  value: PeriodKind; onChange: (v: PeriodKind) => void;
+  range?: { active: boolean; onPick: () => void };
+}) {
+  const btn = (on: boolean) => `h-8 whitespace-nowrap rounded-control px-3 text-xs font-semibold transition-all duration-micro ${
+    on ? "bg-surface-1 text-brand-600 shadow-raised dark:text-brand-300" : "text-secondary hover:text-primary"}`;
   return (
     <div className="inline-flex h-9 items-center rounded-control border border-subtle bg-surface-2 p-0.5" role="group" aria-label="Period">
-      {PERIODS.map((p) => (
-        <button
-          key={p.key}
-          type="button"
-          onClick={() => onChange(p.key)}
-          aria-pressed={value === p.key}
-          className={`h-8 whitespace-nowrap rounded-control px-3 text-xs font-semibold transition-all duration-micro ${
-            value === p.key ? "bg-surface-1 text-brand-600 shadow-raised dark:text-brand-300" : "text-secondary hover:text-primary"
-          }`}
-        >
-          {p.label}
+      {PERIODS.map((p) => {
+        const on = !range?.active && value === p.key;
+        return (
+          <button key={p.key} type="button" onClick={() => onChange(p.key)} aria-pressed={on} className={btn(on)}>
+            {p.label}
+          </button>
+        );
+      })}
+      {range && (
+        <button type="button" onClick={range.onPick} aria-pressed={range.active} className={btn(range.active)}
+          title="Any dates you choose — Revenue, Received and Due for exactly that range">
+          Date wise
         </button>
-      ))}
+      )}
+    </div>
+  );
+}
+
+/** ‹ · From – To · › with quick picks, for the "Date wise" choice. ‹ › move the
+ *  range by its own length, so "previous" is the same number of days before. */
+export function RangeStepper({ range, onChange }: { range: DateRange; onChange: (r: DateRange) => void }) {
+  const today = todayIso();
+  const problem = rangeProblem(range);
+  const pick = pickOfRange(range, today);
+  const days = problem ? 0 : rangeDays(range);
+  const dateCls = "w-[8.4rem] bg-transparent px-2 text-sm font-semibold text-primary outline-none [color-scheme:light] dark:[color-scheme:dark]";
+  const arrow = "flex w-8 items-center justify-center text-secondary transition-colors duration-micro hover:bg-surface-2 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent";
+  const atEnd = range.to >= today;
+  return (
+    <div className="inline-flex flex-wrap items-center gap-2">
+      <select
+        className={`${CONTROL} !w-[9.5rem] font-semibold`}
+        value={pick ?? ""}
+        onChange={(e) => { if (e.target.value) onChange(quickRange(e.target.value as RangePick, today)); }}
+        aria-label="Quick dates"
+        title="Quick dates"
+      >
+        {!pick && <option value="">Custom dates</option>}
+        {RANGE_PICKS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
+      </select>
+      <div className={`inline-flex h-9 items-stretch overflow-hidden rounded-control border bg-surface-1 ${problem ? "border-danger" : "border-subtle"}`}
+        title={problem ?? `${days} day${days === 1 ? "" : "s"}`}>
+        <button type="button" className={`${arrow} border-r border-subtle`} disabled={!!problem}
+          onClick={() => onChange(shiftRange(range, -1))} aria-label="The same number of days before" title="The same number of days before">
+          <ChevronLeft className="h-4 w-4" aria-hidden />
+        </button>
+        <input type="date" className={dateCls} value={range.from} max={range.to || today}
+          onChange={(e) => { if (e.target.value) onChange({ from: e.target.value, to: e.target.value > range.to ? e.target.value : range.to }); }}
+          aria-label="From date" />
+        <span className="flex items-center px-0.5 text-xs font-semibold text-muted" aria-hidden>to</span>
+        <input type="date" className={dateCls} value={range.to} min={range.from} max={today}
+          onChange={(e) => { if (e.target.value) onChange({ from: e.target.value < range.from ? e.target.value : range.from, to: e.target.value }); }}
+          aria-label="To date" />
+        <button type="button" className={`${arrow} border-l border-subtle`} disabled={!!problem || atEnd}
+          onClick={() => { const n = shiftRange(range, 1); onChange(n.to > today ? { from: plusDays(today, -(rangeDays(range) - 1)), to: today } : n); }}
+          aria-label="The same number of days after" title={atEnd ? "Already up to today" : "The same number of days after"}>
+          <ChevronRight className="h-4 w-4" aria-hidden />
+        </button>
+      </div>
+      {problem
+        ? <span className="text-xs font-semibold text-danger">{problem}</span>
+        : <span className="text-xs text-muted tabular-nums">{days} day{days === 1 ? "" : "s"}</span>}
     </div>
   );
 }

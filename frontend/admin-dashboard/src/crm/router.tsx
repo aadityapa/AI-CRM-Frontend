@@ -16,7 +16,7 @@ import { pushAppHistory } from "../lib/appHistory";
  * the page that reads it, so carrying it onto the next page would land the
  * reader on an arbitrary tab (or none) after following any other link. */
 const CRM_FILTER_KEYS = [
-  "project_id", "employee_id", "tab", "q", "pdf", "edit", "task", "focus", "einvoice",
+  "project_id", "employee_id", "tab", "q", "pdf", "edit", "task", "focus", "einvoice", "copy",
   // page-state params (crm/lib/pageState.ts) — each belongs to one page only
   "sub", "status", "rtab", "phase", "opp_tab", "hub", "scope", "file", "name", "saved", "ftab", "receipt", "entry", "sec",
   // CEO drill-down + Revenue report period params (27 Oct 2026) — always set by the link.

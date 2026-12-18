@@ -24,7 +24,8 @@ import { qs } from "../../api";
 import { CrmLink, useCrmParams } from "../../routerHooks";
 import { ErrorBox, SkeletonText } from "../../components/ui";
 import {
-  CONTROL, DateStepper, FilteredBars, ICON_BTN, Panel, PeriodSwitcher, Tile, fyAnchorMonth, openBarLink, inr, inrCompact, num, pct,
+  CONTROL, DateStepper, FilteredBars, ICON_BTN, Panel, PeriodSwitcher, RangeStepper, Tile, fyAnchorMonth, openBarLink, inr, inrCompact, num, pct,
+  parseRangeParam, quickRange, rangeParam, rangeProblem,
   shiftMonthKey, thisMonthKey,
 } from "../../components/controlTower";
 import type { PeriodKind, TileTone } from "../../components/controlTower";
@@ -282,7 +283,10 @@ function readParams() {
   const pid = Number(p.get("project_id"));
   const rawBranch = p.get("branch_id");
   const bid = Number(rawBranch);
+  // 18 Dec 2026 — "Date wise": `period=custom&month=YYYY-MM-DD:YYYY-MM-DD`.
+  const range = kind === "custom" ? parseRangeParam(p.get("month")) : null;
   return {
+    range,
     month: /^\d{4}-\d{2}$/.test(p.get("month") || "") ? (p.get("month") as string) : thisMonthKey(),
     period: (kind === "month" || kind === "quarter" || kind === "fy" ? kind : "fy") as PeriodKind,
     customer: Number.isFinite(cid) && cid > 0 ? cid : null,
@@ -301,28 +305,33 @@ function readParams() {
 export function CeoInsightPage() {
   const { metric = "" } = useCrmParams();
   const [state, setState] = useState(readParams);
+  // A half-typed range is never sent — the last good one stays on screen.
+  const [sentRange, setSentRange] = useState(state.range);
+  useEffect(() => { if (!state.range || !rangeProblem(state.range)) setSentRange(state.range); }, [state.range]);
+  const qMonth = sentRange ? rangeParam(sentRange) : state.month;
+  const qPeriod = sentRange ? "custom" : state.period;
   // Keep the address in step so a copied link opens the same view; replaceState
   // keeps history.state (the app's Back index lives there).
   useEffect(() => {
     const url = new URL(window.location.href);
     const set = (k: string, v: string | number | null) => (v === null || v === "" ? url.searchParams.delete(k) : url.searchParams.set(k, String(v)));
-    set("month", state.month); set("period", state.period);
+    set("month", qMonth); set("period", qPeriod);
     set("customer_id", state.customer); set("project_id", state.project); set("branch_id", state.branch); set("scope", state.scope || null);
     set("q", state.q || null);
     set("series", state.series ? seriesParam(state.series) : null);
     set("fmonth", state.fmonth); set("bar", state.bar); set("basis", state.basis);
     if (url.toString() !== window.location.href) window.history.replaceState(window.history.state, "", url.toString());
-  }, [state]);
+  }, [state, qMonth, qPeriod]);
   // The bar a page was opened from (`q`) narrows the first view only — a new period starts clean.
-  const firstPeriod = useRef(`${state.month}:${state.period}`);
+  const firstPeriod = useRef(`${qMonth}:${qPeriod}`);
   useEffect(() => {
-    if (`${state.month}:${state.period}` !== firstPeriod.current && (state.q || state.fmonth)) {
+    if (`${qMonth}:${qPeriod}` !== firstPeriod.current && (state.q || state.fmonth)) {
       setState((s) => ({ ...s, q: "", fmonth: null, bar: null }));
     }
-  }, [state.month, state.period, state.q, state.fmonth]);
+  }, [qMonth, qPeriod, state.q, state.fmonth]);
 
   const url = `/api/dashboard/ceo/drill/${encodeURIComponent(metric)}${qs({
-    month: state.month, period: state.period, customer_id: state.customer ?? undefined,
+    month: qMonth, period: qPeriod, customer_id: state.customer ?? undefined,
     project_id: state.project ?? undefined, branch_id: state.branch ?? undefined, scope: state.scope || undefined,
     basis: state.basis || undefined,
   })}`;
@@ -351,10 +360,13 @@ export function CeoInsightPage() {
         </>}
       >
         <div className="flex flex-wrap items-center gap-2">
-          <PeriodSwitcher value={state.period} onChange={(v) => setState((s) => ({ ...s, period: v }))} />
-          <DateStepper month={state.month} period={state.period} atCurrent={atCurrent}
-            onShift={(d) => setState((s) => ({ ...s, month: shiftMonthKey(s.month, d) }))}
-            onPick={(v) => setState((s) => ({ ...s, month: v }))} />
+          <PeriodSwitcher value={state.period} onChange={(v) => setState((s) => ({ ...s, period: v, range: null }))}
+            range={{ active: !!state.range, onPick: () => setState((s) => ({ ...s, range: s.range ?? quickRange("month") })) }} />
+          {state.range
+            ? <RangeStepper range={state.range} onChange={(r) => setState((s) => ({ ...s, range: r }))} />
+            : <DateStepper month={state.month} period={state.period} atCurrent={atCurrent}
+                onShift={(d) => setState((s) => ({ ...s, month: shiftMonthKey(s.month, d) }))}
+                onPick={(v) => setState((s) => ({ ...s, month: v }))} />}
           {!scopeOptions && (state.customer || state.project || state.branch !== null) && (
             <button type="button" className={`${CONTROL} inline-flex items-center gap-1.5`}
               onClick={() => setState((s) => ({ ...s, customer: null, project: null, branch: null }))} title="Show the whole company">
@@ -391,7 +403,7 @@ export function CeoInsightPage() {
         initialSeries={state.series} initialMonth={state.fmonth} initialBar={state.bar}
         onSeries={(keys) => setState((s) => ({ ...s, series: keys }))}
         onFocusMonth={(fmonth, bar) => setState((s) => (s.fmonth === fmonth && s.bar === asMoneyKey(bar) ? s : { ...s, fmonth, bar: asMoneyKey(bar) }))}
-        onPeriod={(month, period) => setState((s) => ({ ...s, month, period }))} />}
+        onPeriod={(month, period) => setState((s) => ({ ...s, month, period, range: null }))} />}
     </div>
   );
 }

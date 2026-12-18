@@ -16,6 +16,7 @@ import { InvoiceHeader } from "./InvoiceHeader";
 import { InvoiceTable } from "./InvoiceTable";
 import type { InvoiceData } from "./types";
 import { mapApiInvoiceToData, setSheetCurrency } from "./utils";
+import { canShowRupeeCopy, copyStem, toRupeeInvoice, type InvoiceCopy } from "./rupeeInvoice";
 import styles from "./taxInvoice.module.css";
 
 /** Download file name stem — the server's name, the same as the Word file:
@@ -65,7 +66,8 @@ export function TaxInvoiceDocument({
         {data.zero_rated ? (
           <ExportSummary currency={data.currency} lutNumber={data.lut_number}
             lutNote={data.lut_note || data.lut_line} exchangeRate={data.kind === "Proforma" ? null : data.exchange_rate}
-            grandTotalInr={data.kind === "Proforma" ? null : data.grand_total_inr} />
+            grandTotalInr={data.kind === "Proforma" ? null : data.grand_total_inr}
+            convertedFrom={data.converted_from} />
         ) : (
           <GSTSummary gst={data.gst} />
         )}
@@ -94,6 +96,21 @@ export function InvoicePage() {
   // the same sheet; the downloads become EInvoice_… files.
   const [wantsEInvoice] = useState(() => new URLSearchParams(window.location.search).get("einvoice") === "1");
   const einvoice = wantsEInvoice && !!data && canShowEInvoice(data);
+  // 18 Dec 2026 — a dollar tax invoice has two copies: the USD one that goes to
+  // the customer and the rupee one our books count (`?copy=inr` opens it).
+  const [copy, setCopy] = useState<InvoiceCopy>(() =>
+    new URLSearchParams(window.location.search).get("copy") === "inr" ? "inr" : "usd");
+  const hasRupeeCopy = canShowRupeeCopy(data);
+  const rupeeView = hasRupeeCopy && copy === "inr";
+  const shown = data && rupeeView ? toRupeeInvoice(data) : data;
+  const pickCopy = (next: InvoiceCopy) => {
+    setCopy(next);
+    try {
+      const u = new URL(window.location.href);
+      if (next === "inr") u.searchParams.set("copy", "inr"); else u.searchParams.delete("copy");
+      window.history.replaceState(window.history.state, "", u.toString());
+    } catch { /* ignore */ }
+  };
 
   // Word export (11 Sep 2026): server-built .docx with the same sections and
   // figures as this sheet, so Finance can edit wording without touching numbers.
@@ -138,7 +155,7 @@ export function InvoicePage() {
     if (!sheetRef.current || !data) return;
     setPdfBusy(true);
     try {
-      await exportTaxInvoicePdf(sheetRef.current, `${fileStem(data, id, einvoice)}.pdf`);
+      await exportTaxInvoicePdf(sheetRef.current, `${copyStem(fileStem(data, id, einvoice), rupeeView ? "inr" : "usd")}.pdf`);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Failed to download PDF";
       setError(msg);
@@ -198,8 +215,33 @@ export function InvoicePage() {
           disabled={docxBusy}
         >
           <FileText size={15} aria-hidden />
-          {docxBusy ? "Preparing Word…" : "Download Word"}
+          {docxBusy ? "Preparing Word…" : rupeeView ? `Download Word (${data.currency} copy)` : "Download Word"}
         </button>
+        {hasRupeeCopy ? (
+          <div role="group" aria-label="Invoice copy"
+            style={{ display: "inline-flex", borderRadius: 8, overflow: "hidden", border: "1px solid #173b7a" }}>
+            {(["usd", "inr"] as const).map((k) => {
+              const on = copy === k;
+              return (
+                <button key={k} type="button" aria-pressed={on} onClick={() => pickCopy(k)}
+                  title={k === "usd"
+                    ? "The invoice sent to the customer"
+                    : `The same invoice in rupees at ₹${data.exchange_rate} per 1 ${data.currency} — what the Customer Ledger and the Dashboard count`}
+                  style={{
+                    padding: "7px 14px", fontSize: 13, fontWeight: 700, cursor: "pointer", border: 0,
+                    background: on ? "#173b7a" : "#fff", color: on ? "#fff" : "#173b7a",
+                  }}>
+                  {k === "usd" ? `${data.currency} Invoice` : "Rupees Invoice"}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+        {rupeeView ? (
+          <span style={{ fontSize: 12, color: "#475569" }}>
+            Rupee copy at ₹{data.exchange_rate} per 1 {data.currency} — for our books. Send the {data.currency} invoice to the customer.
+          </span>
+        ) : null}
         {einvoice ? (
           <span style={{ fontSize: 12, fontWeight: 700, color: "#173b7a" }}>e-Invoice · IRN registered</span>
         ) : wantsEInvoice ? (
@@ -208,7 +250,7 @@ export function InvoicePage() {
         {error ? <span style={{ color: "#b91c1c", fontSize: 12 }}>{error}</span> : null}
       </div>
       <div className={styles.pageWrap}>
-        <TaxInvoiceDocument data={data} sheetRef={sheetRef} einvoice={einvoice} />
+        <TaxInvoiceDocument data={shown || data} sheetRef={sheetRef} einvoice={einvoice} />
       </div>
     </div>
   );

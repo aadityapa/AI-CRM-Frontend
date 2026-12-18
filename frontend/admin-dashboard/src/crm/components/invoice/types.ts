@@ -161,6 +161,9 @@ export interface InvoiceData {
   /** Rupees for 1 unit of `currency` (a dollar tax invoice) and its value in ₹. */
   exchange_rate?: number | null;
   grand_total_inr?: number | null;
+  /** Set on the RUPEE copy of a dollar invoice (rupeeInvoice.toRupeeInvoice):
+      the currency, rate and value it was converted from. */
+  converted_from?: { currency: string; rate: number; grand_total: number } | null;
   sac_code?: string | null;
   /** Qty/Rate column labels from the PE billing unit (e.g. "Billed Qty
       (Months)" / "Rate/Month (INR)") — server-resolved so the on-screen view

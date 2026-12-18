@@ -3569,8 +3569,14 @@ export function InvoiceDetailPage() {
             to={`invoices/${inv.id}/tax-invoice`}
             className={HERO_BTN}
           >
-            <FileText size={15} /> View {docLabel}
+            <FileText size={15} /> View {docLabel}{!isProforma && inv.currency && inv.currency !== "INR" && inv.exchange_rate ? ` (${inv.currency})` : ""}
           </CrmLink>
+          {!isProforma && inv.currency && inv.currency !== "INR" && inv.exchange_rate ? (
+            <CrmLink to={`invoices/${inv.id}/tax-invoice?copy=inr`} className={HERO_BTN}
+              title={`The same invoice in rupees at ₹${inv.exchange_rate} per 1 ${inv.currency} — what the Customer Ledger and the Dashboard count`}>
+              <FileText size={15} /> View Rupees Invoice
+            </CrmLink>
+          ) : null}
           </>
         }
       />

@@ -65,3 +65,11 @@ describe("customer ledger — TDS closing (17 Dec 2026)", () => {
   });
 });
 
+
+import { foreignWords } from "./CustomerLedgerReport";
+describe("a dollar invoice on the ledger (18 Dec 2026)", () => {
+  it("names the customer's dollar amount and the rate", () => {
+    expect(foreignWords({ currency: "USD", rate: 91.9857, grand_total: 8640, balance: 8640 })).toBe("USD 8,640.00 at ₹91.9857");
+    expect(foreignWords(null)).toBe("");
+  });
+});

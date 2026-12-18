@@ -41,7 +41,18 @@ export type LedgerRow = {
   tds_deducted: number; tds_received: number; tds_pending: number; tds_rate: number | null; tds_section: string | null;
   adjusted: number; balance: number; due_date: string | null; days_late: number;
   status_key: string; status_label: string; stage: string; irn: boolean; customer_approved: boolean; settled: boolean;
+  /** 18 Dec 2026 — a dollar invoice: every amount on the line is in RUPEES at the
+      invoice's rate; this is what the customer's copy says. */
+  currency?: string | null;
+  foreign?: { currency: string; rate: number | null; grand_total: number; balance: number } | null;
 };
+
+/** "USD 8,640.00 at ₹91.9857" — the customer's copy of a line shown in rupees. PURE. */
+export function foreignWords(f: LedgerRow["foreign"]): string {
+  if (!f) return "";
+  const amt = Number(f.grand_total || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return f.rate ? `${f.currency} ${amt} at ₹${f.rate}` : `${f.currency} ${amt}`;
+}
 export type LedgerTotals = {
   basic: number; cgst: number; sgst: number; igst: number; gst: number; round_off: number; grand_total: number;
   received: number; tds_deducted: number; tds_received: number; tds_pending: number; adjusted: number; balance: number;
@@ -487,7 +498,7 @@ export function CustomerLedgerReport() {
         Every line is an issued tax invoice (Proformas are not invoices) on its invoice date — by default only the ones the customer has
         approved; switch to "Not approved yet" to see the rest. The opening balance, totals and the CSV / Excel follow that choice. Basic = value before GST; GST split by the buyer's state
         (CGST + SGST within Maharashtra, IGST outside); Received = cash mapped to the invoice; TDS = booked on it, with what came in on Form 16A;
-        Balance = grand total − received − TDS − settled adjustment. Opening + billed − received − TDS − adjusted = closing, over the lines shown. TDS closing = opening TDS pending + TDS deducted − TDS received (Form 16A) — what the clients still owe as TDS certificates.
+        Balance = grand total − received − TDS − settled adjustment. Opening + billed − received − TDS − adjusted = closing, over the lines shown. A dollar invoice is counted in rupees at the exchange rate on the invoice (its Rupees Invoice); the dollar amount is shown under the invoice number. TDS closing = opening TDS pending + TDS deducted − TDS received (Form 16A) — what the clients still owe as TDS certificates.
       </p>
     </div>
   );
@@ -539,6 +550,12 @@ function Row({ r, markApproval }: { r: LedgerRow; markApproval?: boolean }) {
       <Td>{fmtDateShort(r.invoice_date)}</Td>
       <Td><CrmLink to={`invoices/${r.invoice_id}`} className="font-semibold text-brand-600 hover:underline">{r.invoice_number}</CrmLink>
         {r.proforma_number && <span className="block text-[10px] text-muted">{r.proforma_number}</span>}
+        {r.foreign && (
+          <CrmLink to={`invoices/${r.invoice_id}/tax-invoice?copy=inr`} title="Shown here in rupees — open the Rupees Invoice"
+            className="mt-0.5 block text-[10px] font-semibold text-sky-700 hover:underline dark:text-sky-300">
+            {foreignWords(r.foreign)} · in ₹
+          </CrmLink>
+        )}
         {markApproval && !r.customer_approved && (
           <span className="mt-0.5 inline-block rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">Not approved</span>
         )}</Td>

@@ -19,6 +19,8 @@ export function exportRows(opts: {
   lutNumber?: string | null;
   exchangeRate?: number | null;
   grandTotalInr?: number | null;
+  /** The rupee copy of a dollar invoice: what it was converted from. */
+  convertedFrom?: { currency: string; rate: number; grand_total: number } | null;
 }): { label: string; value: string }[] {
   const code = String(opts.currency || "INR").toUpperCase();
   const rows = [
@@ -26,6 +28,18 @@ export function exportRows(opts: {
     { label: "Place of supply", value: "Outside India" },
   ];
   if (opts.lutNumber) rows.push({ label: "LUT No.", value: opts.lutNumber });
+  if (opts.convertedFrom) {
+    const cf = opts.convertedFrom;
+    const rate = Number(cf.rate).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+    rows.push({ label: "Billing currency", value: CURRENCY_NAMES[cf.currency] || cf.currency });
+    rows.push({
+      label: `Invoice value in ${cf.currency}`,
+      value: `${cf.currency} ${Number(cf.grand_total).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+    });
+    rows.push({ label: "Exchange rate", value: `₹${rate} per 1 ${cf.currency}` });
+    rows.push({ label: "Shown in", value: "Indian Rupee (INR) — for our books" });
+    return rows;
+  }
   rows.push({ label: "Billing currency", value: CURRENCY_NAMES[code] || code });
   if (code !== "INR" && opts.exchangeRate) {
     const rate = Number(opts.exchangeRate).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
@@ -41,15 +55,16 @@ export function exportRows(opts: {
 }
 
 export function ExportSummary({
-  currency, lutNumber, lutNote, exchangeRate, grandTotalInr,
+  currency, lutNumber, lutNote, exchangeRate, grandTotalInr, convertedFrom,
 }: {
+  convertedFrom?: { currency: string; rate: number; grand_total: number } | null;
   currency?: string | null;
   lutNumber?: string | null;
   lutNote?: string | null;
   exchangeRate?: number | null;
   grandTotalInr?: number | null;
 }) {
-  const rows = exportRows({ currency, lutNumber, exchangeRate, grandTotalInr });
+  const rows = exportRows({ currency, lutNumber, exchangeRate, grandTotalInr, convertedFrom });
   return (
     <aside className={`${styles.gstSummary} ${styles.exportSummary}`}>
       <div className={styles.gstSummaryTitle}>Export of Services</div>
