@@ -19,6 +19,8 @@ export type MoneyRow = {
   predicted?: number | null; predicted_projects?: number; predicted_heads?: number; predicted_customers?: number;
   /** 18 Dec 2026 — invoice counts and the revenue of customer-approved invoices. */
   invoices?: number; approved_invoices?: number; approved_ex?: number; approved_inc?: number;
+  /** 18 Dec 2026 — Due as the Customer Ledger counts it, and TDS certificates still to come. */
+  due_balance?: number; tds_cert_pending?: number;
 } & Partial<Record<MoneyKey, number>>;
 
 /** Every series, in the CEO's order. Ten distinct colours (the theme palette
@@ -173,8 +175,10 @@ export function moneyTotals(rows: (MoneyRow & { future?: boolean })[]): Record<M
  *  send it (older backend). PURE. */
 export function approvedTotals(rows: (MoneyRow & { future?: boolean })[]): {
   invoices: number; approvedInvoices: number; approvedEx: number; approvedInc: number; sent: boolean;
+  /** The Customer Ledger's balance (cash still to collect) — null on an older server. */
+  dueBalance: number | null; certPending: number;
 } {
-  const out = { invoices: 0, approvedInvoices: 0, approvedEx: 0, approvedInc: 0, sent: false };
+  const out: ReturnType<typeof approvedTotals> = { invoices: 0, approvedInvoices: 0, approvedEx: 0, approvedInc: 0, sent: false, dueBalance: null, certPending: 0 };
   for (const r of rows) {
     if (r.future) continue;
     if (r.approved_ex !== undefined) out.sent = true;
@@ -182,6 +186,8 @@ export function approvedTotals(rows: (MoneyRow & { future?: boolean })[]): {
     out.approvedInvoices += n(r.approved_invoices);
     out.approvedEx += n(r.approved_ex);
     out.approvedInc += n(r.approved_inc);
+    if (r.due_balance !== undefined) out.dueBalance = (out.dueBalance ?? 0) + n(r.due_balance);
+    out.certPending += n(r.tds_cert_pending);
   }
   return out;
 }

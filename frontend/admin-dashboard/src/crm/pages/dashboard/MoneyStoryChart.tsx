@@ -207,8 +207,11 @@ export function MoneyStoryChart({
           {splitMissing
             ? <HeadStat label="Due" value={inrCompact(totals.due_ex)} to={statLinks?.due} linkLabel="Open due, customer-wise"
                 sub={`Total Due ${notSent}`} dot="#fca5a5" />
-            : <HeadStat label="Due" value={inrCompact(totals.total_due)} to={statLinks?.due} linkLabel="Open due, customer-wise"
-                sub={`Bank ${inrCompact(totals.due_bank)} · TDS ${inrCompact(totals.due_tds)} · Ex. Tax ${inrCompact(totals.due_ex)}`} dot="#fca5a5" />}
+            : approved.dueBalance !== null
+              ? <HeadStat label="Due" value={inrCompact(approved.dueBalance)} to={statLinks?.due} linkLabel="Open due, customer-wise"
+                  sub={`cash still to collect · as in the Customer Ledger${approved.certPending > 0 ? ` · TDS certificates pending ${inrCompact(approved.certPending)}` : ""}`} dot="#fca5a5" />
+              : <HeadStat label="Due" value={inrCompact(totals.total_due)} to={statLinks?.due} linkLabel="Open due, customer-wise"
+                  sub={`Bank ${inrCompact(totals.due_bank)} · TDS ${inrCompact(totals.due_tds)} · Ex. Tax ${inrCompact(totals.due_ex)}`} dot="#fca5a5" />}
           {withPredicted
             ? <HeadStat label="Predicted revenue" value={inrCompact(totals.predicted)} to={statLinks?.predicted} linkLabel="Open projects & people"
                 sub={futureRows.length ? `incl. ${futureRows.length} month${futureRows.length === 1 ? "" : "s"} ahead` : "deployed team × rate"} dot="#f0abfc" />
