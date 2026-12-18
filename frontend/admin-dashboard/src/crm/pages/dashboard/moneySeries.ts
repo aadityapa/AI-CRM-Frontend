@@ -17,6 +17,8 @@ export type MoneyRow = {
   key: string; label: string; future?: boolean;
   billed?: number; collected?: number;
   predicted?: number | null; predicted_projects?: number; predicted_heads?: number; predicted_customers?: number;
+  /** 18 Dec 2026 — invoice counts and the revenue of customer-approved invoices. */
+  invoices?: number; approved_invoices?: number; approved_ex?: number; approved_inc?: number;
 } & Partial<Record<MoneyKey, number>>;
 
 /** Every series, in the CEO's order. Ten distinct colours (the theme palette
@@ -162,6 +164,24 @@ export function moneyTotals(rows: (MoneyRow & { future?: boolean })[]): Record<M
       if (k !== "predicted" && r.future) continue;
       out[k] += n(r[k]);
     }
+  }
+  return out;
+}
+
+/** Invoice counts and customer-approved revenue over the months shown (months
+ *  still to come hold no invoices). `approved` is null when the server does not
+ *  send it (older backend). PURE. */
+export function approvedTotals(rows: (MoneyRow & { future?: boolean })[]): {
+  invoices: number; approvedInvoices: number; approvedEx: number; approvedInc: number; sent: boolean;
+} {
+  const out = { invoices: 0, approvedInvoices: 0, approvedEx: 0, approvedInc: 0, sent: false };
+  for (const r of rows) {
+    if (r.future) continue;
+    if (r.approved_ex !== undefined) out.sent = true;
+    out.invoices += n(r.invoices);
+    out.approvedInvoices += n(r.approved_invoices);
+    out.approvedEx += n(r.approved_ex);
+    out.approvedInc += n(r.approved_inc);
   }
   return out;
 }

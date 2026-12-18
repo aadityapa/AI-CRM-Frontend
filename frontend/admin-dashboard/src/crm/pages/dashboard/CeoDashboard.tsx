@@ -739,6 +739,7 @@ function FinanceTab({ d, period, showOnAccount = false }: { d: FinanceData; peri
         <MoneyStoryChart rows={monthly} storageKey="crm.ceo.money" todayKey={thisMonthKey()}
           statLinks={{
             revenue: drill("billed"),
+            approved: drill("billed", "approved"),
             received: receivedEx !== null ? drill("billed", "received") : drill("collected"),
             due: mo ? drill("billed", "due") : drill("outstanding"),
             predicted: drill("predicted"),
@@ -931,7 +932,7 @@ function CustomerTab({ d, period }: { d: CustomerData; period: CeoPeriod }) {
     return [
       { label: "Revenue (Ex. Tax)", value: inrCompact(ex), sub: `Inc Tax ${inrCompact(inc)}`, dot: "#7dd3fc", to: drill("billed"), linkLabel: "Open all invoices" },
       { label: "Received (Ex. Tax)", value: inrCompact(recvEx), sub: ex > 0 ? `${pct(shareOfPct(recvEx, ex), 0)} of Ex. Tax · with GST ${inrCompact(recv)}` : "nothing billed yet", dot: "#6ee7b7", ring: shareOfPct(recvEx, ex), to: drill("billed", "received"), linkLabel: "Open invoices paid" },
-      { label: "Due (Ex. Tax)", value: inrCompact(sumOf("due_ex")), sub: `Total Due ${inrCompact(sumOf("total_due"))} · Bank ${inrCompact(sumOf("due_bank"))} · TDS ${inrCompact(sumOf("due_tds"))}`, dot: "#fca5a5", to: drill("billed", "due"), linkLabel: "Open due, customer-wise" },
+      { label: "Due", value: inrCompact(sumOf("total_due")), sub: `Bank ${inrCompact(sumOf("due_bank"))} · TDS ${inrCompact(sumOf("due_tds"))} · Ex. Tax ${inrCompact(sumOf("due_ex"))}`, dot: "#fca5a5", to: drill("billed", "due"), linkLabel: "Open due, customer-wise" },
       showCost
         ? { label: "Margin", value: inrCompact(mg), sub: `${pct(shareOfPct(mg, ex), 0)} after ${inrCompact(sumOf("cost"))} people cost`, dot: "#5eead4", to: drill("margin"), linkLabel: "Open margin by customer" }
         : { label: "Overdue", value: inrCompact(s.overdue), sub: s.overdue > 0 ? `${pct(overdueSharePct, 0)} of what is owed, past the due date` : "nothing past the due date", dot: "#fca5a5", to: drill("overdue"), linkLabel: "Open overdue invoices" },

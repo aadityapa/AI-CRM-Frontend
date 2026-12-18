@@ -32,7 +32,7 @@ import { useTheme } from "../../../theme/ThemeProvider";
 import { inrCompact, num } from "../../components/controlTower";
 import {
   FALLBACK_MONEY_KEYS, MONEY_GROUPS, MONEY_PRESETS, MONEY_SERIES, moneyRows, moneySeriesOf, moneySplitMissing,
-  moneyTotals, presetKeys, presetOf, shareOf,
+  approvedTotals, moneyTotals, presetKeys, presetOf, shareOf,
   type MoneyKey, type MoneyPreset, type MoneyRow,
 } from "./moneySeries";
 
@@ -58,7 +58,7 @@ export function MoneyStoryChart({
   highlightMonth = null, onOpen, openLabel, onTickedChange, headerExtra, footer, storageKey, todayKey, statLinks,
 }: {
   /** 16 Dec 2026 (user ask) — CRM paths the four header cards open in a new tab. */
-  statLinks?: Partial<Record<"revenue" | "received" | "due" | "predicted", string | null>>;
+  statLinks?: Partial<Record<"revenue" | "approved" | "received" | "due" | "predicted", string | null>>;
   rows: MoneyChartRow[];
   title: string;
   hint?: string;
@@ -119,6 +119,8 @@ export function MoneyStoryChart({
     ? { ...r, ...Object.fromEntries(MONEY_SERIES.filter((s) => s.key !== "predicted").map((s) => [s.key, null])) }
     : r)), [visible]);
   const totals = useMemo(() => moneyTotals(visible), [visible]);
+  const approved = useMemo(() => approvedTotals(visible), [visible]);
+  const invoiceWord = (c: number) => `${c} invoice${c === 1 ? "" : "s"}`;
   const actual = tickedList.filter((k) => k !== "predicted");
   const showPredicted = withPredicted && ticked.has("predicted");
   const futureRows = visible.filter((r) => r.future);
@@ -186,16 +188,27 @@ export function MoneyStoryChart({
           {!preset && <span className="rounded-full bg-[#fde68a] px-2.5 py-1 text-[11px] font-bold text-[#713f12]">Your pick</span>}
         </div>
 
-        <div className="relative mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
-          <HeadStat label="Revenue (Ex. Tax)" value={inrCompact(totals.revenue_ex)} to={statLinks?.revenue} linkLabel="Open all invoices"
-            sub={splitMissing ? `Inc Tax ${notSent}` : `Inc Tax ${inrCompact(totals.revenue_inc)}`} dot="#93c5fd" />
+        <div className={`relative mt-3 grid grid-cols-2 gap-2 ${approved.sent ? "lg:grid-cols-3 xl:grid-cols-5" : "lg:grid-cols-4"}`}>
+          <HeadStat label="Revenue (Ex. Tax)" value={inrCompact(totals.revenue_ex)} to={statLinks?.revenue}
+            linkLabel={approved.invoices ? `Open all ${invoiceWord(approved.invoices)}` : "Open all invoices"}
+            sub={splitMissing ? `Inc Tax ${notSent}`
+              : `${approved.invoices ? `${invoiceWord(approved.invoices)} · ` : ""}Inc Tax ${inrCompact(totals.revenue_inc)}`} dot="#93c5fd" />
+          {approved.sent && (
+            <HeadStat label="Customer approved revenue" value={inrCompact(approved.approvedEx)} to={statLinks?.approved}
+              linkLabel="Open approved invoices"
+              sub={`${invoiceWord(approved.approvedInvoices)} approved · Inc Tax ${inrCompact(approved.approvedInc)}${approved.invoices > approved.approvedInvoices ? ` · ${approved.invoices - approved.approvedInvoices} not approved yet` : ""}`}
+              dot="#5eead4" />
+          )}
           <HeadStat label="Received (Ex. Tax)" value={inrCompact(totals.received_ex)} to={statLinks?.received} linkLabel="Open invoices paid"
             sub={collectedPct === null ? "nothing billed yet"
               : splitMissing ? `${collectedPct}% of Revenue (Ex. Tax)`
               : `${collectedPct}% of Ex. Tax · with GST ${inrCompact(received)}`}
             dot="#6ee7b7" ring={collectedPct} />
-          <HeadStat label="Due (Ex. Tax)" value={inrCompact(totals.due_ex)} to={statLinks?.due} linkLabel="Open due, customer-wise"
-            sub={splitMissing ? `Total Due ${notSent}` : `Total Due ${inrCompact(totals.total_due)} · Bank ${inrCompact(totals.due_bank)} · TDS ${inrCompact(totals.due_tds)}`} dot="#fca5a5" />
+          {splitMissing
+            ? <HeadStat label="Due" value={inrCompact(totals.due_ex)} to={statLinks?.due} linkLabel="Open due, customer-wise"
+                sub={`Total Due ${notSent}`} dot="#fca5a5" />
+            : <HeadStat label="Due" value={inrCompact(totals.total_due)} to={statLinks?.due} linkLabel="Open due, customer-wise"
+                sub={`Bank ${inrCompact(totals.due_bank)} · TDS ${inrCompact(totals.due_tds)} · Ex. Tax ${inrCompact(totals.due_ex)}`} dot="#fca5a5" />}
           {withPredicted
             ? <HeadStat label="Predicted revenue" value={inrCompact(totals.predicted)} to={statLinks?.predicted} linkLabel="Open projects & people"
                 sub={futureRows.length ? `incl. ${futureRows.length} month${futureRows.length === 1 ? "" : "s"} ahead` : "deployed team × rate"} dot="#f0abfc" />

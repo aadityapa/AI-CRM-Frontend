@@ -71,3 +71,20 @@ describe("ticks carried from the dashboard to the Billed page (7 Nov 2026)", () 
     expect(shareOf(1, 0)).toBeNull();
   });
 });
+
+import { approvedTotals } from "./moneySeries";
+
+describe("approvedTotals (18 Dec 2026)", () => {
+  it("adds the invoice counts and approved revenue of the months shown, never a future month", () => {
+    const t = approvedTotals([
+      { key: "2026-04", label: "Apr", invoices: 10, approved_invoices: 8, approved_ex: 800, approved_inc: 944 },
+      { key: "2026-05", label: "May", invoices: 5, approved_invoices: 5, approved_ex: 500, approved_inc: 590 },
+      { key: "2027-01", label: "Jan", future: true, invoices: 3, approved_invoices: 3, approved_ex: 300 },
+    ]);
+    expect(t).toEqual({ invoices: 15, approvedInvoices: 13, approvedEx: 1300, approvedInc: 1534, sent: true });
+  });
+  it("says when an older server does not send the approved figures", () => {
+    expect(approvedTotals([{ key: "2026-04", label: "Apr", invoices: 2 }]).sent).toBe(false);
+  });
+});
+
