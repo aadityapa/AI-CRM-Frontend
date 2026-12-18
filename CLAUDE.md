@@ -5768,3 +5768,5 @@ rupees. tsc green, `dist/` rebuilt.
 **18 Dec 2026 (final, last) — no frontend change:** the Cash received month view's "paid earlier invoices" follows the invoice date on a Date wise period (server fix, B-V2 `CLAUDE.md`).
 
 **18 Dec 2026 (final, very last) — Due card's small line (UI text only):** under the Due amount the band prints "TDS pending ₹x · as in the Customer Ledger" (`approved.certPending` = the ledger's TDS pending: TDS deducted, Form 16A not in). tsc green, `dist/` rebuilt.
+
+**18 Dec 2026 (night) — Received amount card = bank only (server half in B-V2 `CLAUDE.md`):** `MoneyStoryChart` Received amount shows `approvedCash` (the Customer Ledger's Received column), small line "TDS received ₹x" (`approvedTdsReceived` from `approved_tds_received`); the "Bank + TDS deducted + adjusted" line is gone; ring = bank share of approved revenue. `moneySeries.approvedTotals` returns `approvedTdsReceived`. tsc green, `dist/` rebuilt.

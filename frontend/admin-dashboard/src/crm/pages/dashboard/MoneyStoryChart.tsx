@@ -200,14 +200,9 @@ export function MoneyStoryChart({
               dot="#5eead4" />
           )}
           {approved.approvedReceived !== null
-            ? (() => {
-                const other = Math.max(0, approved.approvedReceived - approved.approvedCash - approved.approvedTds);
-                return (
-                  <HeadStat label="Received amount" value={inrCompact(approved.approvedReceived)} to={statLinks?.received} linkLabel="Open invoices paid"
-                    sub={`Bank ${inrCompact(approved.approvedCash)} + TDS deducted ${inrCompact(approved.approvedTds)}${other >= 1 ? ` + adjusted ${inrCompact(other)}` : ""}`}
-                    dot="#6ee7b7" ring={shareOf(approved.approvedReceived, approved.approvedInc)} />
-                );
-              })()
+            ? <HeadStat label="Received amount" value={inrCompact(approved.approvedCash)} to={statLinks?.received} linkLabel="Open invoices paid"
+                sub={`TDS received ${inrCompact(approved.approvedTdsReceived)}`}
+                dot="#6ee7b7" ring={shareOf(approved.approvedCash, approved.approvedInc)} />
             : <HeadStat label="Received (Ex. Tax)" value={inrCompact(totals.received_ex)} to={statLinks?.received} linkLabel="Open invoices paid"
                 sub={collectedPct === null ? "nothing billed yet"
                   : splitMissing ? `${collectedPct}% of Revenue (Ex. Tax)`
