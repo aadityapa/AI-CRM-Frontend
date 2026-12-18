@@ -81,7 +81,10 @@ describe("approvedTotals (18 Dec 2026)", () => {
       { key: "2026-05", label: "May", invoices: 5, approved_invoices: 5, approved_ex: 500, approved_inc: 590 },
       { key: "2027-01", label: "Jan", future: true, invoices: 3, approved_invoices: 3, approved_ex: 300 },
     ]);
-    expect(t).toEqual({ invoices: 15, approvedInvoices: 13, approvedEx: 1300, approvedInc: 1534, sent: true, dueBalance: null, certPending: 0 });
+    expect(t).toEqual({ invoices: 15, approvedInvoices: 13, approvedEx: 1300, approvedInc: 1534, sent: true, dueBalance: null, certPending: 0,
+      approvedReceived: null, approvedCash: 0, approvedTds: 0, approvedDue: 0 });
+    const a = approvedTotals([{ key: "2026-04", label: "Apr", approved_inc: 354, approved_received: 168, approved_cash: 158, approved_tds: 10, approved_due: 186 }]);
+    expect(a.approvedInc - (a.approvedReceived ?? 0)).toBe(a.approvedDue);
     const d = approvedTotals([{ key: "2026-04", label: "Apr", due_balance: 100, tds_cert_pending: 10 }, { key: "2026-05", label: "May", due_balance: 50, tds_cert_pending: 5 }]);
     expect(d.dueBalance).toBe(150);
     expect(d.certPending).toBe(15);

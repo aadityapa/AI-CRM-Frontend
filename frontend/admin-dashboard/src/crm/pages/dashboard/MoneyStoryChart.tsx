@@ -194,19 +194,31 @@ export function MoneyStoryChart({
             sub={splitMissing ? `Inc Tax ${notSent}`
               : `${approved.invoices ? `${invoiceWord(approved.invoices)} · ` : ""}Inc Tax ${inrCompact(totals.revenue_inc)}`} dot="#93c5fd" />
           {approved.sent && (
-            <HeadStat label="Customer approved revenue" value={inrCompact(approved.approvedEx)} to={statLinks?.approved}
+            <HeadStat label="Customer approved revenue" value={inrCompact(approved.approvedInc)} to={statLinks?.approved}
               linkLabel="Open approved invoices"
-              sub={`${invoiceWord(approved.approvedInvoices)} approved · Inc Tax ${inrCompact(approved.approvedInc)}${approved.invoices > approved.approvedInvoices ? ` · ${approved.invoices - approved.approvedInvoices} not approved yet` : ""}`}
+              sub={`${invoiceWord(approved.approvedInvoices)} approved · grand total with GST · Ex. Tax ${inrCompact(approved.approvedEx)}${approved.invoices > approved.approvedInvoices ? ` · ${approved.invoices - approved.approvedInvoices} not approved yet` : ""}`}
               dot="#5eead4" />
           )}
-          <HeadStat label="Received (Ex. Tax)" value={inrCompact(totals.received_ex)} to={statLinks?.received} linkLabel="Open invoices paid"
-            sub={collectedPct === null ? "nothing billed yet"
-              : splitMissing ? `${collectedPct}% of Revenue (Ex. Tax)`
-              : `${collectedPct}% of Ex. Tax · with GST ${inrCompact(received)}`}
-            dot="#6ee7b7" ring={collectedPct} />
+          {approved.approvedReceived !== null
+            ? (() => {
+                const other = Math.max(0, approved.approvedReceived - approved.approvedCash - approved.approvedTds);
+                return (
+                  <HeadStat label="Received amount" value={inrCompact(approved.approvedReceived)} to={statLinks?.received} linkLabel="Open invoices paid"
+                    sub={`Bank ${inrCompact(approved.approvedCash)} + TDS deducted ${inrCompact(approved.approvedTds)}${other >= 1 ? ` + adjusted ${inrCompact(other)}` : ""}`}
+                    dot="#6ee7b7" ring={shareOf(approved.approvedReceived, approved.approvedInc)} />
+                );
+              })()
+            : <HeadStat label="Received (Ex. Tax)" value={inrCompact(totals.received_ex)} to={statLinks?.received} linkLabel="Open invoices paid"
+                sub={collectedPct === null ? "nothing billed yet"
+                  : splitMissing ? `${collectedPct}% of Revenue (Ex. Tax)`
+                  : `${collectedPct}% of Ex. Tax · with GST ${inrCompact(received)}`}
+                dot="#6ee7b7" ring={collectedPct} />}
           {splitMissing
             ? <HeadStat label="Due" value={inrCompact(totals.due_ex)} to={statLinks?.due} linkLabel="Open due, customer-wise"
                 sub={`Total Due ${notSent}`} dot="#fca5a5" />
+            : approved.approvedReceived !== null
+              ? <HeadStat label="Due" value={inrCompact(approved.approvedDue)} to={statLinks?.due} linkLabel="Open due, customer-wise"
+                  sub={`TDS pending ${inrCompact(approved.certPending)} · as in the Customer Ledger`} dot="#fca5a5" />
             : approved.dueBalance !== null
               ? <HeadStat label="Due" value={inrCompact(approved.dueBalance)} to={statLinks?.due} linkLabel="Open due, customer-wise"
                   sub={`cash still to collect · as in the Customer Ledger${approved.certPending > 0 ? ` · TDS certificates pending ${inrCompact(approved.certPending)}` : ""}`} dot="#fca5a5" />

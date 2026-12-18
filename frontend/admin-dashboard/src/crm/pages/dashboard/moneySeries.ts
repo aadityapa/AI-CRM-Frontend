@@ -21,6 +21,8 @@ export type MoneyRow = {
   invoices?: number; approved_invoices?: number; approved_ex?: number; approved_inc?: number;
   /** 18 Dec 2026 — Due as the Customer Ledger counts it, and TDS certificates still to come. */
   due_balance?: number; tds_cert_pending?: number;
+  /** 18 Dec 2026 (evening) — approved invoices the ledger's way: Grand Total − received = balance. */
+  approved_received?: number; approved_cash?: number; approved_tds?: number; approved_due?: number;
 } & Partial<Record<MoneyKey, number>>;
 
 /** Every series, in the CEO's order. Ten distinct colours (the theme palette
@@ -177,8 +179,12 @@ export function approvedTotals(rows: (MoneyRow & { future?: boolean })[]): {
   invoices: number; approvedInvoices: number; approvedEx: number; approvedInc: number; sent: boolean;
   /** The Customer Ledger's balance (cash still to collect) — null on an older server. */
   dueBalance: number | null; certPending: number;
+  /** Cash + TDS deducted + adjustments on approved invoices (null on an older server),
+   *  its bank and TDS parts, and what is left: approvedInc − approvedReceived = approvedDue. */
+  approvedReceived: number | null; approvedCash: number; approvedTds: number; approvedDue: number;
 } {
-  const out: ReturnType<typeof approvedTotals> = { invoices: 0, approvedInvoices: 0, approvedEx: 0, approvedInc: 0, sent: false, dueBalance: null, certPending: 0 };
+  const out: ReturnType<typeof approvedTotals> = { invoices: 0, approvedInvoices: 0, approvedEx: 0, approvedInc: 0, sent: false, dueBalance: null, certPending: 0,
+    approvedReceived: null, approvedCash: 0, approvedTds: 0, approvedDue: 0 };
   for (const r of rows) {
     if (r.future) continue;
     if (r.approved_ex !== undefined) out.sent = true;
@@ -188,6 +194,10 @@ export function approvedTotals(rows: (MoneyRow & { future?: boolean })[]): {
     out.approvedInc += n(r.approved_inc);
     if (r.due_balance !== undefined) out.dueBalance = (out.dueBalance ?? 0) + n(r.due_balance);
     out.certPending += n(r.tds_cert_pending);
+    if (r.approved_received !== undefined) out.approvedReceived = (out.approvedReceived ?? 0) + n(r.approved_received);
+    out.approvedCash += n(r.approved_cash);
+    out.approvedTds += n(r.approved_tds);
+    out.approvedDue += n(r.approved_due);
   }
   return out;
 }
